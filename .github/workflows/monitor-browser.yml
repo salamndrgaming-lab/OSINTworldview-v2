@@ -146,8 +146,7 @@ jobs:
             | macOS Intel | `monitor-browser-*-mac-x64.dmg` | Open DMG → drag to Applications → right-click → Open (first time) |
             | macOS Apple Silicon | `monitor-browser-*-mac-arm64.dmg` | Same as above |
             | Linux Debian/Ubuntu | `monitor-browser-*-linux-amd64.deb` | Double-click → system installer handles it |
-            | Linux universal | `monitor-browser-*-linux-x86_64.AppImage` | Right-click → Properties → Make executable → double-click |
-            | Linux Fedora/RHEL | `monitor-browser-*-linux-x86_64.rpm` | Double-click → system installer handles it |
+            | Linux universal (incl. Fedora/RHEL/Arch) | `monitor-browser-*-linux-x86_64.AppImage` | Right-click → Properties → Make executable → double-click |
 
             On first launch a 6-step setup wizard walks you through theme,
             search engine, profile, and privacy settings.

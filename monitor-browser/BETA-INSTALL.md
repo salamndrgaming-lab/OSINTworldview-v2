@@ -50,8 +50,8 @@ To uninstall: open the same software-installer app and click Remove.
 
 ### Linux — AppImage (any distro)
 
-Use this if your distro doesn't accept `.deb` files (Fedora, Arch, openSUSE,
-NixOS, etc.).
+Use this if your distro doesn't accept `.deb` files (Fedora, RHEL, Arch,
+openSUSE, NixOS, etc.).
 
 1. Download **`monitor-browser-1.0.0-beta.1-linux-x86_64.AppImage`**.
 2. Right-click the file → **Properties** → **Permissions** tab → check
@@ -62,12 +62,6 @@ NixOS, etc.).
 > Tip — install [AppImageLauncher](https://github.com/TheAssassin/AppImageLauncher)
 > first and step 2 is automatic: AppImageLauncher offers to integrate the
 > AppImage into your menu the first time you run it.
-
-### Linux — Fedora / RHEL / openSUSE (`.rpm`)
-
-1. Download **`monitor-browser-1.0.0-beta.1-linux-x86_64.rpm`**.
-2. Double-click — your software installer opens and offers to install.
-3. Launch from your Applications menu.
 
 ## First Run — Setup Wizard
 

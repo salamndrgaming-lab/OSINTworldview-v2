@@ -1,0 +1,89 @@
+# API Keys & Credentials Inventory
+
+All code was removed from this repo. This file lists every credential/config variable the old code read, so you know which keys to carry over.
+
+- Values you already had locally are kept in `.env.local` (unchanged).
+- Full documented template is kept in `.env.example` (and `pro-test/.env.example`).
+- Production values also live in your Vercel / Railway project environment variables, which this change does not touch.
+
+## Variables referenced by the old code
+
+- `ABUSEIPDB_API_KEY` — value in .env.local
+- `ACLED_ACCESS_TOKEN`
+- `ACLED_EMAIL` — value in .env.local
+- `ACLED_PASSWORD` — value in .env.local
+- `AISSTREAM_API_KEY`
+- `ALLOW_UNAUTHENTICATED_RELAY`
+- `BRAVE_API_KEYS`
+- `CLOUDFLARE_API_TOKEN` — value in .env.local
+- `CLOUDFLARE_R2_TOKEN`
+- `COINGECKO_API_KEY` — value in .env.local
+- `CONTACT_NOTIFY_EMAIL`
+- `CONVEX_URL`
+- `DISCORD_APP_ID`
+- `DISCORD_BOT_TOKEN`
+- `DISCORD_PUBLIC_KEY`
+- `EIA_API_KEY` — value in .env.local
+- `FINNHUB_API_KEY` — value in .env.local
+- `FIRMS_API_KEY`
+- `FRED_API_KEY` — value in .env.local
+- `GITHUB_PAT`
+- `GITHUB_TOKEN`
+- `GROQ_API_KEY` — value in .env.local
+- `ICAO_API_KEY`
+- `KALSHI_API_KEY` — value in .env.local
+- `KV_REST_API_TOKEN`
+- `LLM_API_KEY`
+- `LLM_API_URL`
+- `LOCAL_API_TOKEN`
+- `NASA_FIRMS_API_KEY` — value in .env.local
+- `NEO4J_PASSWORD`
+- `NEO4J_URI`
+- `NEO4J_USERNAME`
+- `OLLAMA_API_KEY`
+- `OLLAMA_API_URL`
+- `OLLAMA_MAX_TOKENS`
+- `OPENROUTER_API_KEY`
+- `OPENSKY_CLIENT_ID`
+- `OPENSKY_CLIENT_SECRET`
+- `OPENSKY_PASSWORD` — value in .env.local
+- `OPENSKY_PROXY_AUTH`
+- `OPENSKY_USERNAME` — value in .env.local
+- `OREF_PROXY_AUTH`
+- `OSINTVIEW_KEY`
+- `OSINTVIEW_VALID_KEYS`
+- `OTX_API_KEY` — value in .env.local
+- `RAILWAY_TOKEN`
+- `RELAY_AUTH_HEADER`
+- `RELAY_SHARED_SECRET`
+- `RELAY_URL`
+- `RESEND_API_KEY`
+- `SERPAPI_API_KEYS`
+- `SHODAN_API_KEY`
+- `SUPABASE_ANON_KEY`
+- `SUPABASE_URL`
+- `TAVILY_API_KEYS`
+- `TELEGRAM_API_HASH`
+- `TELEGRAM_API_ID`
+- `TELEGRAM_BOT_TOKEN`
+- `TELEGRAM_CHAT_ID`
+- `TELEGRAM_SESSION`
+- `TRAVELPAYOUTS_API_TOKEN`
+- `TURNSTILE_SECRET_KEY`
+- `UCDP_ACCESS_TOKEN` — value in .env.local
+- `UC_DP_KEY`
+- `UPSTASH_REDIS_REST_TOKEN` — value in .env.local
+- `UPSTASH_REDIS_REST_URL` — value in .env.local
+- `UPSTASH_VECTOR_REST_TOKEN`
+- `UPSTASH_VECTOR_REST_URL`
+- `URLHAUS_AUTH_KEY` — value in .env.local
+- `VITE_AISSTREAM_API_KEY`
+- `VITE_PMTILES_URL`
+- `VITE_PMTILES_URL_PUBLIC`
+- `VITE_SENTRY_DSN`
+- `VITE_WS_RELAY_URL`
+- `WINDY_API_KEY` — value in .env.local
+- `WINGBITS_API_KEY`
+- `WS_RELAY_URL`
+- `WTO_API_KEY`
+- `YOUTUBE_PROXY_URL`

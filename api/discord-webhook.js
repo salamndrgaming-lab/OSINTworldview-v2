@@ -363,6 +363,7 @@ export default async function handler(req) {
   const url = new URL(req.url);
 
   // Registration endpoint: GET /api/discord-webhook?register=true
+  // Requires header: Authorization: Bearer <DISCORD_BOT_TOKEN>
   if (req.method === 'GET' && url.searchParams.get('register') === 'true') {
     const appId = process.env.DISCORD_APP_ID;
     const botToken = process.env.DISCORD_BOT_TOKEN;
@@ -370,6 +371,9 @@ export default async function handler(req) {
       return new Response(JSON.stringify({ error: 'Missing DISCORD_APP_ID or DISCORD_BOT_TOKEN' }), {
         status: 500, headers: { 'Content-Type': 'application/json' },
       });
+    }
+    if (req.headers.get('authorization') !== `Bearer ${botToken}`) {
+      return new Response('Unauthorized', { status: 401 });
     }
     const result = await registerCommands(appId, botToken);
     return new Response(JSON.stringify(result), {

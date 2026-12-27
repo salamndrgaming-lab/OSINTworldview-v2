@@ -39,7 +39,8 @@ export default async function handler(req) {
 
   const data = await redisGet(redisUrl, redisToken, 'intelligence:hypotheses:v1');
 
-  if (!data) {
+  // Version 1 payloads may be canned fallback predictions labelled as AI output.
+  if (!data || !(data.version >= 2)) {
     return new Response(JSON.stringify({ hypotheses: [], generatedAt: null }), {
       status: 200,
       headers: {

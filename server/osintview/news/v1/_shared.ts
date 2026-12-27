@@ -20,6 +20,7 @@ export {
 // ========================================================================
 
 import { hashString } from '../../../_shared/hash';
+import { GROQ_FAST_MODEL } from '../../../_shared/groq';
 export { hashString };
 
 // ========================================================================
@@ -157,7 +158,7 @@ export function getProviderCredentials(provider: string): ProviderCredentials | 
     if (!apiKey) return null;
     return {
       apiUrl: 'https://api.groq.com/openai/v1/chat/completions',
-      model: 'llama-3.1-8b-instant',
+      model: GROQ_FAST_MODEL,
       headers: {
         'Authorization': `Bearer ${apiKey}`,
         'Content-Type': 'application/json',

@@ -498,11 +498,22 @@ async function sendTelegramMessage(botToken, chatId, html) {
 
 // ── Main handler ──
 
+// Must match scripts/register-telegram-webhook.mjs, which registers it with Telegram.
+async function webhookSecret(botToken) {
+  var digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('webhook:' + botToken));
+  return Array.from(new Uint8Array(digest), function(b) { return b.toString(16).padStart(2, '0'); }).join('');
+}
+
 export default async function handler(req) {
   if (req.method !== 'POST') return new Response('OK', { status: 200 });
 
   var botToken = process.env.TELEGRAM_BOT_TOKEN;
   if (!botToken) return new Response(JSON.stringify({ error: 'TELEGRAM_BOT_TOKEN not set' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+
+  // Chat ids can be forged in the body; only Telegram knows this header.
+  if (req.headers.get('x-telegram-bot-api-secret-token') !== await webhookSecret(botToken)) {
+    return new Response('Unauthorized', { status: 401 });
+  }
 
   var body;
   try { body = await req.json(); } catch (e) { return new Response('OK', { status: 200 }); }
@@ -515,7 +526,7 @@ export default async function handler(req) {
   var command = text.split(' ')[0].split('@')[0];
 
   var allowedChat = process.env.TELEGRAM_CHAT_ID;
-  if (allowedChat && String(chatId) !== String(allowedChat)) {
+  if (!allowedChat || String(chatId) !== String(allowedChat)) {
     await sendTelegramMessage(botToken, chatId, 'Unauthorized.');
     return new Response('OK', { status: 200 });
   }

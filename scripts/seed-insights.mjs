@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { loadEnvFile, CHROME_UA, getRedisCredentials, runSeed } from './_seed-utils.mjs';
+import { GROQ_FAST_MODEL as GROQ_MODEL, modelParams } from './lib/groq-models.mjs';
 import { clusterItems, selectTopStories } from './_clustering.mjs';
 import { extractCountryCode } from './shared/geo-extract.mjs';
 
@@ -31,7 +32,6 @@ function normalizeThreat(threat) {
 const CACHE_TTL = 10_800;
 const MAX_HEADLINES = 10;
 const MAX_HEADLINE_LEN = 500;
-const GROQ_MODEL = 'llama-3.1-8b-instant';
 
 const TASK_NARRATION = /^(we need to|i need to|let me|i'll |i should|i will |the task is|the instructions|according to the rules|so we need to|okay[,.]\s*(i'll|let me|so|we need|the task|i should|i will)|sure[,.]\s*(i'll|let me|so|we need|the task|i should|i will|here)|first[, ]+(i|we|let)|to summarize (the headlines|the task|this)|my task (is|was|:)|step \d)/i;
 const PROMPT_ECHO = /^(summarize the top story|summarize the key|rules:|here are the rules|the top story is likely)/i;
@@ -148,12 +148,11 @@ Rules:
         method: 'POST',
         headers: provider.headers(envVal),
         body: JSON.stringify({
-          model,
           messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: userPrompt },
           ],
-          max_tokens: 300,
+          ...modelParams(model, 300),
           temperature: 0.3,
           ...provider.extraBody,
         }),

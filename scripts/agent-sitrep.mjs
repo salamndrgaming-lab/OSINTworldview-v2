@@ -14,6 +14,7 @@
 // and optionally sends a Telegram summary.
 
 import { loadEnvFile, CHROME_UA, getRedisCredentials, sleep } from './_seed-utils.mjs';
+import { GROQ_FAST_MODEL as GROQ_MODEL, modelParams } from './lib/groq-models.mjs';
 
 loadEnvFile(import.meta.url);
 
@@ -221,7 +222,7 @@ async function executeTool(name, args, context) {
         watch_list: args.watch_list || [],
         generated_at: Date.now(),
         generated_by: 'agent-sitrep-v1',
-        model: 'llama-3.1-8b-instant',
+        model: GROQ_MODEL,
       };
 
       // Save to Redis
@@ -376,9 +377,8 @@ function countBy(arr, field) {
 // ---------- Groq API ----------
 
 const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
-const GROQ_MODEL = 'llama-3.1-8b-instant';  // 8B has 131K TPM vs 12K on the 70B — essential for multi-step agent loops
 const MAX_AGENT_STEPS = 6; // Reduced from 8 — 8B model needs fewer steps with targeted prompting
-const STEP_DELAY_MS = 3_000; // 3s delay between steps to avoid rate limits
+const STEP_DELAY_MS = 7_000; // Groq free tier allows 10 requests/min on gpt-oss
 
 const SYSTEM_PROMPT = `You are an expert intelligence analyst working for OSINTview, an open-source OSINT platform. Your task is to generate a comprehensive Situation Report (SITREP) by querying available intelligence data sources and synthesizing findings.
 
@@ -404,9 +404,9 @@ async function callGroq(messages, tools) {
   if (!apiKey) throw new Error('GROQ_API_KEY not set');
 
   const body = {
-    model: GROQ_MODEL,
+    // Groq counts prompt + max_tokens against the 8K tokens/min free limit
+    ...modelParams(GROQ_MODEL, 1536),
     messages,
-    max_tokens: 4096,
     temperature: 0.3,
   };
 

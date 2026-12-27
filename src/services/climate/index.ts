@@ -47,7 +47,8 @@ export async function fetchClimateAnomalies(): Promise<ClimateFetchResult> {
   const anomalies = (response.anomalies ?? [])
     .map(toDisplayAnomaly)
     .filter(a => a.severity !== 'normal');
-  return { ok: true, anomalies };
+  // The feed lists every zone it measured, normal ones included. An empty list means no data.
+  return { ok: (response.anomalies ?? []).length > 0, anomalies };
 }
 
 // Presentation helpers (used by ClimateAnomalyPanel)

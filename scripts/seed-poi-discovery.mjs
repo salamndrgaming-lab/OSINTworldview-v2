@@ -14,12 +14,12 @@
  */
 
 import { loadEnvFile, getRedisCredentials, sleep } from './_seed-utils.mjs';
+import { GROQ_FAST_MODEL as GROQ_MODEL, modelParams } from './lib/groq-models.mjs';
 import { getGdeltPoiDiscoveryArticles } from './_gdelt-cache.mjs';
 
 loadEnvFile(import.meta.url);
 
 const CANONICAL_KEY          = 'intelligence:poi:v1';
-const GROQ_MODEL             = 'llama-3.1-8b-instant';
 const MIN_MENTIONS_THRESHOLD = 5;
 const MAX_DISCOVERED         = 10;
 
@@ -57,12 +57,11 @@ ${headlineBlock}`;
         method: 'POST',
         headers: { Authorization: `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: GROQ_MODEL,
           messages: [
             { role: 'system', content: 'You extract person names from text. Return ONLY a JSON array of full name strings. No other text.' },
             { role: 'user', content: prompt },
           ],
-          max_tokens: 1000,
+          ...modelParams(GROQ_MODEL, 1000),
           temperature: 0.1,
         }),
         signal: AbortSignal.timeout(15000),
@@ -161,12 +160,11 @@ Respond with ONLY valid JSON:
       method: 'POST',
       headers: { Authorization: `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: GROQ_MODEL,
         messages: [
           { role: 'system', content: 'You are an intelligence analyst. Respond with ONLY valid JSON.' },
           { role: 'user', content: prompt },
         ],
-        max_tokens: 500,
+        ...modelParams(GROQ_MODEL, 500),
         temperature: 0.3,
       }),
       signal: AbortSignal.timeout(15000),

@@ -22,6 +22,11 @@ export class ClimateAnomalyPanel extends Panel {
     this.onZoneClick = handler;
   }
 
+  /** Keeps earlier results on screen; otherwise says there is no data. */
+  public setUnavailable(): void {
+    if (this.anomalies.length === 0) this.setContent('<div class="panel-empty">Climate data is unavailable right now.</div>');
+  }
+
   public setAnomalies(anomalies: ClimateAnomaly[]): void {
     this.anomalies = anomalies;
     this.setCount(anomalies.length);

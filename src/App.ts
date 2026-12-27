@@ -27,6 +27,7 @@ import type { StrategicPosturePanel } from '@/components/StrategicPosturePanel';
 import type { StrategicRiskPanel } from '@/components/StrategicRiskPanel';
 import type { GulfEconomiesPanel } from '@/components/GulfEconomiesPanel';
 import { isDesktopRuntime, waitForSidecarReady } from '@/services/runtime';
+import { startBackendStatus } from '@/app/backend-status';
 import { getSecretState } from '@/services/runtime-config';
 import { BETA_MODE } from '@/config/beta';
 import { trackEvent, trackDeeplinkOpened } from '@/services/analytics';
@@ -75,6 +76,7 @@ export class App {
 
   private modules: { destroy(): void }[] = [];
   private unsubAiFlow: (() => void) | null = null;
+  private stopBackendStatus: (() => void) | null = null;
   private visiblePanelPrimed = new Set<string>();
   private visiblePanelPrimeRaf: number | null = null;
   private readonly handleViewportPrime = (): void => {
@@ -559,6 +561,7 @@ export class App {
 
     // Phase 1: Layout (creates map + panels — they'll find hydrated data)
     this.panelLayout.init();
+    if (!isDesktopRuntime()) this.stopBackendStatus = startBackendStatus();
     initAccentColor();
     applyStoredBranding();
 
@@ -730,6 +733,7 @@ export class App {
 
   public destroy(): void {
     this.state.isDestroyed = true;
+    this.stopBackendStatus?.();
     window.removeEventListener('scroll', this.handleViewportPrime);
     window.removeEventListener('resize', this.handleViewportPrime);
     if (this.visiblePanelPrimeRaf !== null) {

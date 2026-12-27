@@ -3,22 +3,26 @@
 // seed-hypothesis-generator.mjs — Autonomous Hypothesis Generator
 //
 // Reads live intelligence signals from Redis (GDELT, SITREP, chokepoints,
-// conflict, insights) and sends them to Groq llama-3.3-70b-versatile to
+// conflict, insights) and sends them to Groq (see lib/groq-models.mjs) to
 // generate 6–10 structured hypotheses about future geopolitical events.
 //
 // Each hypothesis: title, probability (0–100), timeframe, category,
 // supporting signals array, confidence reasoning.
 //
 // Output: intelligence:hypotheses:v1  TTL: 3h
+//
+// If the AI call fails this seed publishes NOTHING: the previous hypotheses
+// stay in Redis with their original generatedAt. Never substitute canned
+// predictions here; readers cannot tell them from real analysis.
 // Seed ordering: after agent-sitrep, before vector-index
 
 import { loadEnvFile, CHROME_UA, getRedisCredentials, runSeed } from './_seed-utils.mjs';
+import { GROQ_MODEL, modelParams } from './lib/groq-models.mjs';
 
 loadEnvFile(import.meta.url);
 
 const CANONICAL_KEY = 'intelligence:hypotheses:v1';
 const CACHE_TTL = 10800; // 3 hours
-const GROQ_MODEL = 'llama-3.3-70b-versatile';
 const MAX_PROMPT_CHARS = 12000;
 
 // ---------- Redis Helpers ----------
@@ -112,10 +116,7 @@ async function collectSignals() {
 
 async function generateHypotheses(signals) {
   const groqKey = process.env.GROQ_API_KEY;
-  if (!groqKey) {
-    console.warn('[warn] GROQ_API_KEY not set — generating fallback hypotheses');
-    return generateFallbackHypotheses(signals);
-  }
+  if (!groqKey) throw new Error('GROQ_API_KEY not set');
 
   const signalText = signals.join('\n').slice(0, MAX_PROMPT_CHARS);
 
@@ -133,126 +134,49 @@ Order by probability descending. Be specific — name countries, regions, actors
 
   const userPrompt = `Current intelligence signals (${new Date().toISOString()}):\n\n${signalText}\n\nGenerate hypotheses now.`;
 
-  try {
-    const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${groqKey}`,
-        'Content-Type': 'application/json',
-        'User-Agent': CHROME_UA,
-      },
-      body: JSON.stringify({
-        model: GROQ_MODEL,
-        max_tokens: 2000,
-        temperature: 0.4,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
-        ],
-      }),
-      signal: AbortSignal.timeout(30_000),
-    });
-
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => '');
-      throw new Error(`Groq API error: ${resp.status} — ${errText.slice(0, 200)}`);
-    }
-
-    const data = await resp.json();
-    const raw = data.choices?.[0]?.message?.content?.trim() || '';
-
-    // Strip any accidental markdown fences
-    const jsonText = raw.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/\s*```$/, '').trim();
-
-    let hypotheses;
-    try {
-      hypotheses = JSON.parse(jsonText);
-    } catch {
-      console.warn('[warn] Groq returned invalid JSON, using fallback');
-      return generateFallbackHypotheses(signals);
-    }
-
-    if (!Array.isArray(hypotheses) || hypotheses.length === 0) {
-      console.warn('[warn] Groq returned empty array, using fallback');
-      return generateFallbackHypotheses(signals);
-    }
-
-    // Sanitize and validate each hypothesis
-    return hypotheses
-      .filter(h => h.title && typeof h.probability === 'number')
-      .map(h => ({
-        title: String(h.title || '').slice(0, 120),
-        probability: Math.min(100, Math.max(0, Math.round(Number(h.probability) || 50))),
-        timeframe: String(h.timeframe || '30 days').slice(0, 40),
-        category: String(h.category || 'political').toLowerCase().slice(0, 30),
-        signals: Array.isArray(h.signals) ? h.signals.slice(0, 4).map(s => String(s).slice(0, 120)) : [],
-        reasoning: String(h.reasoning || '').slice(0, 250),
-      }))
-      .slice(0, 10);
-
-  } catch (err) {
-    console.warn(`[warn] Groq call failed: ${err.message} — using fallback`);
-    return generateFallbackHypotheses(signals);
-  }
-}
-
-function generateFallbackHypotheses(signals) {
-  // Keyword-driven fallback when Groq is unavailable
-  const text = signals.join(' ').toLowerCase();
-  const hypotheses = [];
-
-  if (text.includes('iran') || text.includes('hormuz')) {
-    hypotheses.push({
-      title: 'Iran escalates Strait of Hormuz provocations amid regional tension',
-      probability: 58,
-      timeframe: '14–30 days',
-      category: 'maritime',
-      signals: ['Iran events tracker elevated', 'GDELT Iran/maritime signals'],
-      reasoning: 'Elevated Iran event frequency correlates with historical strait-pressure cycles.',
-    });
-  }
-  if (text.includes('ukraine') || text.includes('russia') || text.includes('military')) {
-    hypotheses.push({
-      title: 'Major eastern front offensive operation announced or executed',
-      probability: 52,
-      timeframe: '30–60 days',
-      category: 'military',
-      signals: ['GDELT military signals elevated', 'SITREP watch list active'],
-      reasoning: 'Seasonal conditions and reported force movements suggest operational tempo increase.',
-    });
-  }
-  if (text.includes('sanction') || text.includes('tariff') || text.includes('trade')) {
-    hypotheses.push({
-      title: 'New sanctions package or tariff escalation announced by G7 or US',
-      probability: 65,
-      timeframe: '14–30 days',
-      category: 'economic',
-      signals: ['GDELT sanctions signals', 'Trade policy coverage elevated'],
-      reasoning: 'Ongoing diplomatic friction cycles historically precede formal economic measures.',
-    });
-  }
-  if (text.includes('cyber') || text.includes('hack') || text.includes('ransomware')) {
-    hypotheses.push({
-      title: 'Nation-state cyber operation targets critical infrastructure',
-      probability: 48,
-      timeframe: '7–30 days',
-      category: 'cyber',
-      signals: ['Cyber threat feed elevated', 'GDELT cyber coverage'],
-      reasoning: 'Cyber threat feed showing above-baseline activity across multiple sectors.',
-    });
-  }
-
-  // Always add a baseline economic hypothesis
-  hypotheses.push({
-    title: 'Central bank policy surprise triggers EM currency volatility',
-    probability: 44,
-    timeframe: '30–60 days',
-    category: 'economic',
-    signals: ['Macro signals divergence', 'Commodity price stress'],
-    reasoning: 'Rate cycle divergence between major economies elevates EM stress probability.',
+  const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${groqKey}`,
+      'Content-Type': 'application/json',
+      'User-Agent': CHROME_UA,
+    },
+    body: JSON.stringify({
+      ...modelParams(GROQ_MODEL, 2000),
+      temperature: 0.4,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+    }),
+    signal: AbortSignal.timeout(30_000),
   });
 
-  return hypotheses.slice(0, 6);
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    throw new Error(`Groq API error: ${resp.status} — ${errText.slice(0, 200)}`);
+  }
+
+  const data = await resp.json();
+  const raw = data.choices?.[0]?.message?.content || '';
+  const jsonText = raw.match(/\[[\s\S]*\]/)?.[0]; // tolerate fences or stray prose
+  if (!jsonText) throw new Error('Groq returned no JSON array');
+  const parsed = JSON.parse(jsonText);
+
+  const hypotheses = parsed
+    .filter(h => h?.title && Number.isFinite(Number(h.probability)))
+    .map(h => ({
+      title: String(h.title).slice(0, 120),
+      probability: Math.min(100, Math.max(0, Math.round(Number(h.probability)))),
+      timeframe: String(h.timeframe || 'unspecified').slice(0, 40),
+      category: String(h.category || 'political').toLowerCase().slice(0, 30),
+      signals: Array.isArray(h.signals) ? h.signals.slice(0, 4).map(x => String(x).slice(0, 120)) : [],
+      reasoning: String(h.reasoning || '').slice(0, 250),
+    }))
+    .slice(0, 10);
+  if (hypotheses.length === 0) throw new Error('Groq returned no usable hypotheses');
+
+  return { hypotheses, model: data.model || GROQ_MODEL };
 }
 
 // ---------- Main Fetcher ----------
@@ -268,15 +192,15 @@ async function fetchHypotheses() {
   }
 
   console.log('[info] Generating hypotheses via Groq...');
-  const hypotheses = await generateHypotheses(signals);
+  const { hypotheses, model } = await generateHypotheses(signals);
   console.log(`[info] Generated ${hypotheses.length} hypotheses`);
 
   return {
     hypotheses,
     signalCount: signals.length,
     generatedAt: new Date().toISOString(),
-    model: process.env.GROQ_API_KEY ? GROQ_MODEL : 'fallback-keyword-engine',
-    version: 1,
+    model,
+    version: 2, // v1 payloads could contain canned fallback predictions
   };
 }
 
@@ -287,7 +211,7 @@ function validate(data) {
 runSeed('intelligence', 'hypotheses', CANONICAL_KEY, fetchHypotheses, {
   validateFn: validate,
   ttlSeconds: CACHE_TTL,
-  sourceVersion: 'groq-hypothesis-v1',
+  sourceVersion: 'groq-hypothesis-v2',
   recordCount: (data) => data?.hypotheses?.length ?? 0,
 }).catch((err) => {
   console.error('FATAL:', err.message || err);

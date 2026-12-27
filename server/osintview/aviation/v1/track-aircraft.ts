@@ -34,27 +34,6 @@ function parseOpenSkyStates(states: unknown[][]): PositionSample[] {
         }));
 }
 
-function buildSimulatedPositions(icao24: string, callsign: string, swLat: number, swLon: number, neLat: number, neLon: number): PositionSample[] {
-    const now = Date.now();
-    const latSpan = neLat - swLat;
-    const lonSpan = neLon - swLon;
-    const count = latSpan > 0 && lonSpan > 0 ? Math.floor(Math.random() * 16) + 15 : 10;
-
-    return Array.from({ length: count }, (_, i) => ({
-        icao24: icao24 || `3c${(0x6543 + i).toString(16)}`,
-        callsign: callsign || `SIM${100 + i}`,
-        lat: swLat + Math.random() * (latSpan || 5),
-        lon: swLon + Math.random() * (lonSpan || 5),
-        altitudeM: 8000 + Math.random() * 3000,
-        groundSpeedKts: 400 + Math.random() * 100,
-        trackDeg: Math.random() * 360,
-        verticalRate: (Math.random() - 0.5) * 5,
-        onGround: false,
-        source: 'POSITION_SOURCE_SIMULATED' as const,
-        observedAt: now,
-    }));
-}
-
 const OPENSKY_PUBLIC_BASE = 'https://opensky-network.org/api';
 
 async function fetchOpenSkyAnonymous(req: TrackAircraftRequest): Promise<PositionSample[]> {
@@ -137,7 +116,7 @@ export async function trackAircraft(
             }, CACHE_TTL, // negative TTL same as positive — retry quickly
         );
     } catch {
-        /* Redis unavailable — fall through to simulated */
+        /* Redis unavailable — fall through to unavailable */
     }
 
     if (result) {
@@ -147,7 +126,6 @@ export async function trackAircraft(
         return { positions, source: result.source, updatedAt: Date.now() };
     }
 
-    // Fallback to simulated data (not cached — random each time)
-    const positions = buildSimulatedPositions(req.icao24, req.callsign, req.swLat, req.swLon, req.neLat, req.neLon);
-    return { positions, source: 'simulated', updatedAt: Date.now() };
+    // No data is an honest answer; invented aircraft are not.
+    return { positions: [], source: 'unavailable', updatedAt: Date.now() };
 }

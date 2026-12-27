@@ -5,7 +5,14 @@
 // radiation anomalies), and pushes alert objects to a Redis list.
 // The client polls /api/alerts every 30s for near-real-time notifications.
 
-import { loadEnvFile, CHROME_UA, getRedisCredentials } from './_seed-utils.mjs';
+import { loadEnvFile, getRedisCredentials } from './_seed-utils.mjs';
+import {
+  checkMissileAlerts,
+  checkConflictAlerts,
+  checkDiseaseAlerts,
+  checkRadiationAlerts,
+  checkQuakeAlerts,
+} from './lib/alert-rules.mjs';
 
 loadEnvFile(import.meta.url);
 
@@ -64,173 +71,6 @@ async function saveSeenIds(url, token, ids) {
   await redisCommand(url, token, ['SET', DEDUP_KEY, JSON.stringify(arr), 'EX', String(DEDUP_TTL)]);
 }
 
-// ---------- Alert Generators ----------
-
-function createAlert(type, severity, title, details, source) {
-  return {
-    id: `alert-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    type,       // 'missile' | 'conflict' | 'disease' | 'radiation' | 'unrest' | 'quake'
-    severity,   // 'critical' | 'high' | 'medium'
-    title,
-    details,
-    source,
-    timestamp: Date.now(),
-  };
-}
-
-// Check for new critical/high severity missile strikes in the last 6 hours
-function checkMissileAlerts(data, seenIds) {
-  const alerts = [];
-  if (!data?.events) return alerts;
-
-  const sixHoursAgo = Date.now() - 6 * 3600_000;
-  const recent = data.events.filter(e => e.timestamp >= sixHoursAgo);
-  const critical = recent.filter(e => e.severity === 'critical' || e.severity === 'high');
-
-  for (const e of critical) {
-    const dedupKey = `missile:${e.locationName}:${Math.floor(e.timestamp / 3600_000)}`;
-    if (seenIds.has(dedupKey)) continue;
-    seenIds.add(dedupKey);
-
-    alerts.push(createAlert(
-      'missile',
-      e.severity,
-      `${e.eventType === 'drone' ? '🛩️ Drone' : e.eventType === 'airstrike' ? '💣 Air' : '🚀 Missile'} strike — ${e.locationName}`,
-      e.title?.slice(0, 150) || '',
-      'GDELT',
-    ));
-  }
-
-  // Also alert if there's a volume spike (>10 events in 6 hours)
-  if (recent.length > 10) {
-    const dedupKey = `missile:spike:${Math.floor(Date.now() / 3600_000)}`;
-    if (!seenIds.has(dedupKey)) {
-      seenIds.add(dedupKey);
-      alerts.push(createAlert(
-        'missile',
-        'high',
-        `🚀 Strike surge: ${recent.length} events in 6 hours`,
-        `${critical.length} critical/high severity across multiple locations`,
-        'GDELT',
-      ));
-    }
-  }
-
-  return alerts;
-}
-
-// Check for extreme conflict forecast jumps
-function checkConflictAlerts(data, seenIds) {
-  const alerts = [];
-  if (!data?.forecasts) return alerts;
-
-  // Alert on countries with very high predicted fatalities (log > 5 = ~150+ predicted deaths/month)
-  const extreme = data.forecasts.filter(f => f.predictedLogFatalities > 5);
-  for (const f of extreme) {
-    const dedupKey = `conflict:${f.countryCode}:${f.monthId || 'latest'}`;
-    if (seenIds.has(dedupKey)) continue;
-    seenIds.add(dedupKey);
-
-    alerts.push(createAlert(
-      'conflict',
-      'high',
-      `📊 Extreme conflict forecast — ${f.countryName || f.countryCode}`,
-      `Predicted ~${f.estimatedFatalities} fatalities/month (VIEWS model)`,
-      'VIEWS',
-    ));
-  }
-
-  return alerts;
-}
-
-// Check for critical disease outbreaks (hemorrhagic or high severity)
-function checkDiseaseAlerts(data, seenIds) {
-  const alerts = [];
-  if (!data?.events) return alerts;
-
-  const thirtyDaysAgo = Date.now() - 30 * 86400_000;
-  const recent = data.events.filter(e => e.timestamp >= thirtyDaysAgo);
-  const critical = recent.filter(e => e.severity === 'critical' || e.diseaseType === 'hemorrhagic');
-
-  for (const e of critical) {
-    const dedupKey = `disease:${e.country}:${e.diseaseType}`;
-    if (seenIds.has(dedupKey)) continue;
-    seenIds.add(dedupKey);
-
-    const icon = e.diseaseType === 'hemorrhagic' ? '🩸' : '🦠';
-    alerts.push(createAlert(
-      'disease',
-      'critical',
-      `${icon} ${e.diseaseType.toUpperCase()} outbreak — ${e.country}`,
-      e.title?.slice(0, 150) || '',
-      'WHO-DON',
-    ));
-  }
-
-  return alerts;
-}
-
-// Check for radiation anomalies
-function checkRadiationAlerts(data, seenIds) {
-  const alerts = [];
-  if (!data?.readings) return alerts;
-
-  const anomalies = data.readings.filter(r => r.isAnomaly);
-  if (anomalies.length === 0) return alerts;
-
-  // Group anomalies by rough region (1° grid)
-  const regions = new Map();
-  for (const a of anomalies) {
-    const regionKey = `${Math.round(a.latitude)}:${Math.round(a.longitude)}`;
-    if (!regions.has(regionKey)) regions.set(regionKey, []);
-    regions.get(regionKey).push(a);
-  }
-
-  for (const [regionKey, readings] of regions) {
-    const dedupKey = `radiation:${regionKey}`;
-    if (seenIds.has(dedupKey)) continue;
-    seenIds.add(dedupKey);
-
-    const maxCpm = Math.max(...readings.map(r => r.cpm));
-    alerts.push(createAlert(
-      'radiation',
-      maxCpm > 300 ? 'critical' : 'high',
-      `☢️ Radiation anomaly — ${maxCpm.toFixed(0)} CPM (${readings.length} sensors)`,
-      `${readings.length} elevated readings in region [${regionKey}]. Threshold: ${data.anomalyThreshold} CPM`,
-      'Safecast',
-    ));
-  }
-
-  return alerts;
-}
-
-// Check for significant earthquakes
-function checkQuakeAlerts(data, seenIds) {
-  const alerts = [];
-  if (!data?.earthquakes) return alerts;
-
-  const oneHourAgo = Date.now() - 3600_000;
-  const significant = data.earthquakes.filter(q =>
-    q.magnitude >= 5.5 && q.timestamp >= oneHourAgo
-  );
-
-  for (const q of significant) {
-    const dedupKey = `quake:${q.id || Math.round(q.latitude)}:${Math.round(q.longitude)}`;
-    if (seenIds.has(dedupKey)) continue;
-    seenIds.add(dedupKey);
-
-    alerts.push(createAlert(
-      'quake',
-      q.magnitude >= 7.0 ? 'critical' : q.magnitude >= 6.0 ? 'high' : 'medium',
-      `🌍 M${q.magnitude.toFixed(1)} earthquake — ${q.place || 'Unknown location'}`,
-      `Depth: ${q.depth || '?'}km`,
-      'USGS',
-    ));
-  }
-
-  return alerts;
-}
-
 // ---------- Main ----------
 
 async function main() {
@@ -243,7 +83,7 @@ async function main() {
     redisGet(url, token, 'forecast:conflict:v1'),
     redisGet(url, token, 'health:outbreaks:v1'),
     redisGet(url, token, 'environment:radiation:v1'),
-    redisGet(url, token, 'natural:earthquakes:v1'),
+    redisGet(url, token, 'seismology:earthquakes:v1'),
   ]);
 
   console.log(`  Data sources loaded:`);

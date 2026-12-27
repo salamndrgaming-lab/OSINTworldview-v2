@@ -47,7 +47,10 @@ describe('Bootstrap cache key registry', () => {
     while ((m = keyRe.exec(cacheKeysBlock)) !== null) {
       keys.push(m[1]);
     }
+    // Rolling key shared with api/ais-snapshot.js and the AIS seed; predates versioning.
+    const UNVERSIONED = new Set(['ais:snapshot:latest']);
     for (const key of keys) {
+      if (UNVERSIONED.has(key)) continue;
       assert.match(key, /^[a-z_-]+(?::[a-z_-]+)+:v\d+$/, `Cache key "${key}" does not match expected pattern`);
     }
   });

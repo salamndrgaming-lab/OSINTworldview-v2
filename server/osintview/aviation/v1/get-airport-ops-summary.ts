@@ -102,7 +102,7 @@ export async function getAirportOpsSummary(
                         notamFlags,
                         severity,
                         topDelayReasons,
-                        source: avResult.healthy ? 'aviationstack' : 'simulated',
+                        source: avResult.healthy ? 'aviationstack' : 'unavailable',
                         updatedAt: now,
                     });
                 }

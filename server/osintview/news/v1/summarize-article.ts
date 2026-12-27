@@ -14,6 +14,7 @@ import {
 } from './_shared';
 import { CHROME_UA } from '../../../_shared/constants';
 import { isProviderAvailable } from '../../../_shared/llm-health';
+import { modelParams } from '../../../_shared/groq';
 
 // ======================================================================
 // Reasoning preamble detection
@@ -109,13 +110,12 @@ export async function summarizeArticle(
           method: 'POST',
           headers: { ...providerHeaders, 'User-Agent': CHROME_UA },
           body: JSON.stringify({
-            model,
             messages: [
               { role: 'system', content: systemPrompt },
               { role: 'user', content: userPrompt },
             ],
             temperature: 0.3,
-            max_tokens: 100,
+            ...modelParams(model, 100),
             top_p: 0.9,
             ...extraBody,
           }),

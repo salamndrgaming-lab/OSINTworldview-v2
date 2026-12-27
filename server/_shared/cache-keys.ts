@@ -51,6 +51,8 @@ export const BOOTSTRAP_CACHE_KEYS: Record<string, string> = {
   narrativeDrift:     'intelligence:narrative-drift:v1',
   crossSourceSignals: 'intelligence:cross-source-signals:v1',
   councilSynthesis:   'council:synthesis:v1',
+  missileEvents:      'intelligence:missile-events:v1',
+  aisSnapshot:        'ais:snapshot:latest',
 };
 
 export const BOOTSTRAP_TIERS: Record<string, 'slow' | 'fast'> = {
@@ -77,4 +79,6 @@ export const BOOTSTRAP_TIERS: Record<string, 'slow' | 'fast'> = {
   narrativeDrift: 'slow',
   crossSourceSignals: 'slow',
   councilSynthesis: 'slow',
+  missileEvents: 'slow',
+  aisSnapshot: 'slow',
 };

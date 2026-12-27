@@ -1,4 +1,6 @@
 import { getCorsHeaders, isDisallowedOrigin } from './_cors.js';
+import { GROQ_FAST_MODEL, modelParams } from './_groq.js';
+import { guardAi } from './_ai-guard.js';
 
 export const config = { runtime: 'edge', maxDuration: 30 };
 
@@ -12,7 +14,7 @@ const DATA_SOURCES = {
   gdeltIntel:   'intelligence:gdelt-intel:v1',
   poi:          'intelligence:poi:v1',
   unrest:       'unrest:events:v1',
-  earthquakes:  'natural:earthquakes:v1',
+  earthquakes:  'seismology:earthquakes:v1',
   alerts:       'alerts:stream:v1',
 };
 
@@ -244,7 +246,6 @@ async function generateNarrative(sections) {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'llama-3.1-8b-instant',
         messages: [
           {
             role: 'system',
@@ -255,7 +256,7 @@ async function generateNarrative(sections) {
             content: `Generate an executive summary from these intelligence sections:\n\n${sectionText}`,
           },
         ],
-        max_tokens: 300,
+        ...modelParams(GROQ_FAST_MODEL, 300),
         temperature: 0.3,
       }),
       signal: AbortSignal.timeout(12_000),
@@ -329,20 +330,21 @@ export default async function handler(req) {
 
   // Optionally generate AI narrative
   let aiNarrative = null;
-  if (includeAI && sections.length >= 2) {
+  // Over the AI budget the report still works, just without the narrative.
+  if (includeAI && sections.length >= 2 && !(await guardAi(req))) {
     aiNarrative = await generateNarrative(sections);
   }
 
   if (format === 'json') {
     return new Response(JSON.stringify({ sections, aiNarrative, generatedAt }), {
       status: 200,
-      headers: { 'Content-Type': 'application/json', 'Cache-Control': 's-maxage=60', ...corsHeaders },
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 's-maxage=900', ...corsHeaders },
     });
   }
 
   const html = renderSitrepHtml(sections, generatedAt, aiNarrative);
   return new Response(html, {
     status: 200,
-    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 's-maxage=60', ...corsHeaders },
+    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 's-maxage=900', ...corsHeaders },
   });
 }

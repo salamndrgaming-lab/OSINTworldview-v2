@@ -8,7 +8,8 @@ const DESKTOP_ORIGIN_PATTERNS = [
 
 const BROWSER_ORIGIN_PATTERNS = [
   /^https:\/\/(.*\.)?osintview\.app$/,
-  /^https:\/\/[a-z0-9-]+\.vercel\.app$/,
+  // Our own Vercel deployments only: anyone can get a *.vercel.app address.
+  /^https:\/\/(osintworldview|osintworldview1|osint-worldview-v1|osin-tworldview-v2)(-[a-z0-9-]+-salamndrgaming-labs-projects)?\.vercel\.app$/,
   /^https?:\/\/localhost(:\d+)?$/,
   /^https?:\/\/127\.0\.0\.1(:\d+)?$/,
 ];

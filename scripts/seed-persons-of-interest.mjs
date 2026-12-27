@@ -19,13 +19,13 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { loadEnvFile, runSeed, getRedisCredentials } from './_seed-utils.mjs';
+import { GROQ_FAST_MODEL as GROQ_MODEL, modelParams } from './lib/groq-models.mjs';
 import { getGdeltPersonData } from './_gdelt-cache.mjs';
 
 loadEnvFile(import.meta.url);
 
 const CANONICAL_KEY = 'intelligence:poi:v1';
 const CACHE_TTL     = 6 * 3600; // 6h TTL as spec'd in Patch 5
-const GROQ_MODEL    = 'llama-3.1-8b-instant';
 
 // ── Load tracked persons from shared JSON ─────────────────────────────────────
 
@@ -36,7 +36,7 @@ let TRACKED_PERSONS;
 try {
   TRACKED_PERSONS = JSON.parse(
     readFileSync(join(__dirname, 'shared', 'tracked-persons.json'), 'utf8')
-  );
+  ).filter((p) => p.status !== 'deceased');
 } catch (err) {
   console.error(`FATAL: Cannot load shared/tracked-persons.json — ${err.message}`);
   process.exit(1);
@@ -102,12 +102,11 @@ ${headlineText}`;
       method: 'POST',
       headers: { Authorization: `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: GROQ_MODEL,
         messages: [
           { role: 'system', content: 'You are an intelligence analyst. Respond with ONLY valid JSON. locationConfidence must be a number 0-1, recentActivity must be an array, riskLevel must be critical|high|medium|low.' },
           { role: 'user', content: prompt },
         ],
-        max_tokens: 600,
+        ...modelParams(GROQ_MODEL, 600),
         temperature: 0.2,
       }),
       signal: AbortSignal.timeout(15000),
@@ -221,8 +220,8 @@ async function fetchPersonsOfInterest() {
     if (hasGroq && articles.length > 0) {
       aiProfile = await generateProfile(person, articles);
       if (aiProfile) console.log(`    AI profile ✓ (loc: ${aiProfile.lastKnownLocation}, conf: ${aiProfile.locationConfidence})`);
-      // Rate-limit Groq free tier: 30 req/min
-      await new Promise(r => setTimeout(r, 2200));
+      // Groq free tier: 10 req/min on gpt-oss. 21 people × ~7s stays under the 240s seed timeout
+      await new Promise(r => setTimeout(r, 6200));
     }
 
     const loc           = resolveLocation(person, aiProfile);

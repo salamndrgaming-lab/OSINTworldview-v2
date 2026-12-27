@@ -83,7 +83,7 @@ let TRACKED_PERSONS;
 try {
   TRACKED_PERSONS = JSON.parse(
     readFileSync(join(__dirname, 'shared', 'tracked-persons.json'), 'utf8')
-  );
+  ).filter((p) => p.status !== 'deceased');
   console.log(`  Loaded ${TRACKED_PERSONS.length} persons from shared/tracked-persons.json`);
 } catch (err) {
   console.error(`FATAL: Cannot load shared/tracked-persons.json — ${err.message}`);

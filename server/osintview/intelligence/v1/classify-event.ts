@@ -7,7 +7,7 @@ import type {
 
 import { cachedFetchJson } from '../../../_shared/redis';
 import { markNoCacheResponse } from '../../../_shared/response-headers';
-import { UPSTREAM_TIMEOUT_MS, GROQ_API_URL, GROQ_MODEL, buildClassifyCacheKey } from './_shared';
+import { UPSTREAM_TIMEOUT_MS, GROQ_API_URL, GROQ_MODEL, modelParams, buildClassifyCacheKey } from './_shared';
 import { CHROME_UA } from '../../../_shared/constants';
 import { isProviderAvailable } from '../../../_shared/llm-health';
 
@@ -76,13 +76,12 @@ Return: {"level":"...","category":"..."}`;
             method: 'POST',
             headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', 'User-Agent': CHROME_UA },
             body: JSON.stringify({
-              model,
               messages: [
                 { role: 'system', content: systemPrompt },
                 { role: 'user', content: title },
               ],
               temperature: 0,
-              max_tokens: 50,
+              ...modelParams(model, 50),
             }),
             signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
           });

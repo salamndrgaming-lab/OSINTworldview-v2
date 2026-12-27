@@ -2,6 +2,7 @@ import { setCachedJson } from '../../../_shared/redis';
 import { buildClassifyCacheKey } from './_shared';
 import { CHROME_UA } from '../../../_shared/constants';
 import { isProviderAvailable } from '../../../_shared/llm-health';
+import { GROQ_FAST_MODEL, modelParams } from '../../../_shared/groq';
 
 const VALID_LEVELS = ['critical', 'high', 'medium', 'low', 'info'];
 const VALID_CATEGORIES = [
@@ -15,7 +16,7 @@ const SKIP_SENTINEL_TTL = 1800;
 const BATCH_SIZE = 50;
 
 const DEFAULT_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
-const DEFAULT_MODEL = 'llama-3.1-8b-instant';
+const DEFAULT_MODEL = GROQ_FAST_MODEL;
 
 function sanitizeTitle(title: string): string {
   return title.replace(/[\n\r]/g, ' ').replace(/\|/g, '/').slice(0, 200).trim();
@@ -69,13 +70,12 @@ export async function batchClassifyTitles(
           'User-Agent': CHROME_UA,
         },
         body: JSON.stringify({
-          model,
           messages: [
             { role: 'system', content: SYSTEM_PROMPT },
             { role: 'user', content: prompt },
           ],
           temperature: 0,
-          max_tokens: chunk.length * 40,
+          ...modelParams(model, chunk.length * 40),
         }),
         signal: AbortSignal.timeout(30_000),
       });

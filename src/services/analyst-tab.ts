@@ -1253,11 +1253,12 @@ function initBuiltinTool(id: string): void {
 
     // ── Geospatial ─────────────────────────────────────────────
     case 'conflicts':
-      void loadFeed('conflictFeed', '/api/data/gdelt-intel', (d) => {
-        const topics = (d.topics || []) as Array<Record<string, unknown>>;
+      void loadFeed('conflictFeed', '/api/bootstrap?keys=gdeltIntel', (d) => {
+        const feed = (d.data as Record<string, { topics?: Array<Record<string, unknown>> }> | undefined)?.gdeltIntel;
+        const topics = feed?.topics || [];
         const mil = topics.find((t: Record<string, unknown>) => t.id === 'military');
         const articles = (mil?.articles || []) as Array<Record<string, unknown>>;
-        if (articles.length === 0) return 'No active conflict data';
+        if (articles.length === 0) return 'No conflict coverage loaded yet';
         return '<div style="margin-bottom:6px;font-weight:600">' + articles.length + ' conflict-related articles</div>' +
           articles.slice(0, 10).map((a: Record<string, unknown>) => '<div style="border-bottom:1px solid var(--vi-border-subtle,#1a1a28);padding:4px 0">' + esc(String(a.title || '').slice(0, 100)) + '<br><span style="color:var(--text-muted);font-size:10px">' + esc(String(a.source || a.domain || '')) + '</span></div>').join('');
       });

@@ -111,6 +111,9 @@ async function fetchClimateAnomalies() {
     }
   }
 
+  // An empty list means "no anomalies". Never publish it when nothing was measured.
+  if (results.every((r) => r.status === 'rejected' || r.value == null)) throw new Error('No climate zone could be read');
+
   return { anomalies, pagination: undefined };
 }
 

@@ -16,10 +16,9 @@
 import { Panel } from './Panel';
 import * as d3 from 'd3';
 import type { FullAnalysis } from '../utils/graph-analytics';
+import { canonicalLabel, inferOrigin, mergeLiveGraph, type NodeCategory, type Origin } from '../utils/graph-merge';
 
 // ── Types ──────────────────────────────────────────────────────
-
-type NodeCategory = 'country' | 'person' | 'organization' | 'event' | 'topic' | 'location';
 
 interface GraphNode extends d3.SimulationNodeDatum {
   id: string;
@@ -29,6 +28,8 @@ interface GraphNode extends d3.SimulationNodeDatum {
   weight: number;
   /** User-provided or auto-discovered notes */
   notes?: string;
+  /** Who put it here: user entities survive live refreshes */
+  origin?: Origin;
   /** Pinned position (user dragged and released) */
   fx?: number | null;
   fy?: number | null;
@@ -49,11 +50,12 @@ interface GraphEdge extends d3.SimulationLinkDatum<GraphNode> {
   reason: string;
   /** Whether this edge was auto-discovered or manually added */
   autoDiscovered: boolean;
+  origin?: Origin;
 }
 
 interface GraphState {
-  nodes: Array<{ id: string; label: string; category: NodeCategory; notes?: string }>;
-  edges: Array<{ id: string; sourceId: string; targetId: string; strength: number; reason: string; autoDiscovered: boolean }>;
+  nodes: Array<{ id: string; label: string; category: NodeCategory; notes?: string; origin?: Origin }>;
+  edges: Array<{ id: string; sourceId: string; targetId: string; strength: number; reason: string; autoDiscovered: boolean; origin?: Origin }>;
 }
 
 // ── Constants ──────────────────────────────────────────────────
@@ -129,8 +131,12 @@ const CONNECTION_TEMPLATES: ConnectionTemplate[] = [
   { from: 'putin', to: 'russia', reason: 'President since 2000/2012', strength: 10 },
   { from: 'xi jinping', to: 'china', reason: 'General Secretary of CPC since 2012', strength: 10 },
   { from: 'zelensky', to: 'ukraine', reason: 'President since 2019, wartime leader', strength: 10 },
-  { from: 'netanyahu', to: 'israel', reason: 'Prime Minister, longest-serving leader', strength: 10 },
-  { from: 'khamenei', to: 'iran', reason: 'Supreme Leader since 1989', strength: 10 },
+  // Office holders checked 2026-12-26
+  { from: 'eisenkot', to: 'israel', reason: 'Prime Minister since December 2026', strength: 10 },
+  { from: 'netanyahu', to: 'israel', reason: 'Prime Minister until December 2026, longest-serving', strength: 7 },
+  { from: 'mojtaba khamenei', to: 'iran', reason: 'Supreme Leader since March 2026', strength: 10 },
+  { from: 'khamenei', to: 'iran', reason: 'Supreme Leader 1989 to 2026, killed in February 2026', strength: 6 },
+  { from: 'mojtaba khamenei', to: 'khamenei', reason: 'Son and successor', strength: 8 },
   { from: 'kim jong un', to: 'north korea', reason: 'Supreme Leader since 2011', strength: 10 },
   { from: 'erdogan', to: 'turkey', reason: 'President since 2014', strength: 10 },
   { from: 'modi', to: 'india', reason: 'Prime Minister since 2014', strength: 10 },
@@ -151,8 +157,8 @@ const CONNECTION_TEMPLATES: ConnectionTemplate[] = [
 // ── Helper: find matching connections ──────────────────────────
 
 function findConnections(nodeA: string, nodeB: string): ConnectionTemplate | null {
-  const a = nodeA.toLowerCase();
-  const b = nodeB.toLowerCase();
+  const a = canonicalLabel(nodeA);
+  const b = canonicalLabel(nodeB);
   return CONNECTION_TEMPLATES.find(c =>
     (c.from === a && c.to === b) || (c.from === b && c.to === a)
   ) || null;
@@ -651,20 +657,17 @@ export class IntelGraphPanel extends Panel {
   // ── Node / Edge Management ───────────────────────────────────
 
   addNode(label: string, category: NodeCategory, notes?: string): GraphNode {
-    // Deduplicate by label (case-insensitive)
-    const existing = this.graphNodes.find(n => n.label.toLowerCase() === label.toLowerCase());
-    if (existing) return existing;
+    // Deduplicate by canonical label ("USA" = "United States")
+    const key = canonicalLabel(label);
+    const existing = this.graphNodes.find(n => canonicalLabel(n.label) === key);
+    if (existing) {
+      // The user wants this entity: keep it even if the live feed drops it
+      existing.origin = 'user';
+      this.saveState();
+      return existing;
+    }
 
-    const node: GraphNode = {
-      id: `n-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
-      label,
-      category,
-      weight: 0,
-      notes,
-      // Start near center with slight random offset
-      x: this.width / 2 + (Math.random() - 0.5) * 80,
-      y: this.height / 2 + (Math.random() - 0.5) * 80,
-    };
+    const node = this.createNode(label, category, notes, 'user');
     this.graphNodes.push(node);
 
     // Auto-discover connections to existing nodes
@@ -673,6 +676,36 @@ export class IntelGraphPanel extends Panel {
     this.restartSimulation();
     this.saveState();
     return node;
+  }
+
+  private idSeq = 0;
+  private nextId(prefix: string): string {
+    return `${prefix}-${Date.now().toString(36)}-${(this.idSeq++).toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+  }
+
+  private createNode(label: string, category: NodeCategory, notes: string | undefined, origin: Origin): GraphNode {
+    return {
+      id: this.nextId('n'),
+      label,
+      category,
+      weight: 0,
+      notes,
+      origin,
+      // Start near center with slight random offset
+      x: this.width / 2 + (Math.random() - 0.5) * 80,
+      y: this.height / 2 + (Math.random() - 0.5) * 80,
+    };
+  }
+
+  private createEdge(source: string, target: string, strength: number, reason: string, autoDiscovered: boolean): GraphEdge {
+    return {
+      id: this.nextId('e'),
+      source,
+      target,
+      strength: Math.max(1, Math.min(10, strength)),
+      reason,
+      autoDiscovered,
+    };
   }
 
   private removeNode(id: string): void {
@@ -696,14 +729,7 @@ export class IntelGraphPanel extends Panel {
     });
     if (exists) return;
 
-    this.graphEdges.push({
-      id: `e-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
-      source: sourceId,
-      target: targetId,
-      strength: Math.max(1, Math.min(10, strength)),
-      reason,
-      autoDiscovered: auto,
-    });
+    this.graphEdges.push(this.createEdge(sourceId, targetId, strength, reason, auto));
     this.recalcWeights();
   }
 
@@ -743,9 +769,7 @@ export class IntelGraphPanel extends Panel {
   // ── Template ─────────────────────────────────────────────────
 
   private loadTemplate(): void {
-    this.clearGraph();
-
-    // Build a sample geopolitical graph
+    // Adds sample entities to whatever is already on the graph
     const entities: Array<[string, NodeCategory]> = [
       ['Russia', 'country'], ['Ukraine', 'country'], ['USA', 'country'],
       ['China', 'country'], ['Iran', 'country'], ['Israel', 'country'],
@@ -804,52 +828,26 @@ export class IntelGraphPanel extends Panel {
     this.ingestGraphData(data.nodes, data.links || []);
   }
 
+  /** Merge a live snapshot into the graph without touching user-added entities. */
   private ingestGraphData(nodes: Array<Record<string, unknown>>, links: Array<Record<string, unknown>>): void {
-    this.clearGraph();
-    const typeMap: Record<string, NodeCategory> = {
-      'Person': 'person',
-      'Country': 'country',
-      'Event': 'event',
-      'Region': 'organization',
-      'Organization': 'organization',
-      'Location': 'location',
-    };
+    const merged = mergeLiveGraph<GraphNode, GraphEdge>(
+      { nodes: this.graphNodes, edges: this.graphEdges },
+      { nodes, links },
+      {
+        node: (label, category, notes) => this.createNode(label, category, notes, 'live'),
+        edge: (source, target, strength, reason) => this.createEdge(source, target, strength, reason, true),
+      },
+      (type, source, target) => this.humanizeRelationType(type, source, target),
+    );
+    this.graphNodes = merged.nodes;
+    this.graphEdges = merged.edges;
+    if (this.hoveredNode && !merged.nodes.includes(this.hoveredNode)) this.hoveredNode = null;
+    if (merged.dropped > 0) console.warn(`[IntelGraph] ${merged.dropped} live links had unknown endpoints`);
 
-    for (const n of nodes) {
-      const category = typeMap[n.type as string] || 'topic';
-      const parts: string[] = [];
-      if (n.role) parts.push(String(n.role));
-      if (n.riskLevel) parts.push('Risk: ' + String(n.riskLevel));
-      if (n.source) parts.push('Source: ' + String(n.source));
-      const notes = parts.length ? parts.join(' · ') : undefined;
-      this.addNode(String(n.label || n.id), category, notes);
-    }
+    // Curated relationships between newly added entities and everything else
+    for (const node of merged.added) this.autoDiscoverEdges(node);
 
-    for (const link of links) {
-      const sourceLabel = String(link.source);
-      const targetLabel = String(link.target);
-      // Find node IDs by matching labels/ids
-      const sourceNode = this.graphNodes.find(n =>
-        n.id === sourceLabel || n.label.toLowerCase() === sourceLabel.toLowerCase()
-      );
-      const targetNode = this.graphNodes.find(n =>
-        n.id === targetLabel || n.label.toLowerCase() === targetLabel.toLowerCase()
-      );
-      if (sourceNode && targetNode) {
-        // Use context (rich description) if available, fall back to humanized type
-        const reason = link.context
-          ? String(link.context)
-          : this.humanizeRelationType(String(link.type || 'related'), sourceNode.label, targetNode.label);
-        this.addEdge(
-          sourceNode.id,
-          targetNode.id,
-          Math.min(10, Math.max(1, Number(link.weight) || 3)),
-          reason,
-          true
-        );
-      }
-    }
-
+    this.lastAnalysis = null; // metrics were computed for the previous graph
     this.recalcWeights();
     this.restartSimulation();
     this.saveState();
@@ -972,6 +970,7 @@ export class IntelGraphPanel extends Panel {
         label: n.label,
         category: n.category,
         notes: n.notes,
+        origin: n.origin,
       })),
       edges: this.graphEdges.map(e => ({
         id: e.id,
@@ -980,6 +979,7 @@ export class IntelGraphPanel extends Panel {
         strength: e.strength,
         reason: e.reason,
         autoDiscovered: e.autoDiscovered,
+        origin: e.origin,
       })),
     };
     try {
@@ -1001,6 +1001,7 @@ export class IntelGraphPanel extends Panel {
           category: n.category,
           weight: 0,
           notes: n.notes,
+          origin: inferOrigin(n),
           x: this.width / 2 + (Math.random() - 0.5) * 200,
           y: this.height / 2 + (Math.random() - 0.5) * 200,
         });
@@ -1014,6 +1015,7 @@ export class IntelGraphPanel extends Panel {
           strength: e.strength,
           reason: e.reason,
           autoDiscovered: e.autoDiscovered,
+          origin: e.origin,
         });
       }
 

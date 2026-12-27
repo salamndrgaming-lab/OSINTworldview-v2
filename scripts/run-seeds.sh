@@ -54,10 +54,17 @@ run_seed() {
   local exit_code=0
   timeout --signal=KILL "$timeout" node "$SEED_DIR/$script" > "$logfile" 2>&1 || exit_code=$?
 
-  if [ "$exit_code" -eq 0 ]; then
+  # Seeds exit 0 on "graceful" failures to protect old data, so read the log too
+  local outcome
+  outcome=$(node "$SEED_DIR/seed-outcome.mjs" "$exit_code" "$logfile")
+
+  if [ "$outcome" = "ok" ]; then
     echo "  OK    $name"
     inc passed
-  elif [ "$exit_code" -eq 137 ]; then
+  elif [ "$outcome" = "skipped" ]; then
+    echo "  SKIP  $name ($(grep -iE 'skip|not set|No data' "$logfile" | head -1 | cut -c1-100 | sed 's/^ *//'))"
+    inc skipped
+  elif [ "$outcome" = "timeout" ]; then
     echo "  KILL  $name (timeout ${timeout}s)"
     inc failed
     flock "$COUNT_DIR/failed_seeds" bash -c "echo -n ' ${name}(timeout)' >> \"$COUNT_DIR/failed_seeds\""
@@ -158,11 +165,18 @@ wave_4_aggregators() {
     "seed-security-advisories.mjs"
 }
 
+# Heavy AI seeds only run when the Groq budget allows (see ai-budget-gate.mjs).
+AI_DUE=no
+check_ai_budget() {
+  if node "$SEED_DIR/ai-budget-gate.mjs"; then AI_DUE=yes; fi
+}
+
 wave_5_ai_powered() {
-  run_wave "AI-Powered Seeds (Groq)" \
-    "seed-insights-from-cache.mjs:$TIMEOUT_LONG" \
-    "seed-persons-of-interest.mjs:$TIMEOUT_LONG" \
-    "seed-poi-discovery.mjs:$TIMEOUT_LONG"
+  local seeds=("seed-insights-from-cache.mjs:$TIMEOUT_LONG")
+  if [ "$AI_DUE" = "yes" ]; then
+    seeds+=("seed-persons-of-interest.mjs:$TIMEOUT_LONG" "seed-poi-discovery.mjs:$TIMEOUT_LONG")
+  fi
+  run_wave "AI-Powered Seeds (Groq)" "${seeds[@]}"
 }
 
 TIMEOUT_COUNCIL=240   # 4 min for agent council (6 agents batched + chair; ~60s typical, 4 min safety)
@@ -171,22 +185,18 @@ TIMEOUT_COUNCIL=240   # 4 min for agent council (6 agents batched + chair; ~60s 
 # hypothesis-generator and agent-council MOVED to wave 7 because they read
 # intelligence:agent-sitrep:v1 which is written by agent-sitrep.mjs in this wave.
 wave_6_derivatives() {
-  run_wave "Derivative Seeds (read upstream keys)" \
-    "seed-alerts.mjs" \
-    "agent-sitrep.mjs:$TIMEOUT_LONG" \
-    "seed-cross-source-signals.mjs"
+  local seeds=("seed-alerts.mjs" "seed-cross-source-signals.mjs")
+  [ "$AI_DUE" = "yes" ] && seeds+=("agent-sitrep.mjs:$TIMEOUT_LONG")
+  run_wave "Derivative Seeds (read upstream keys)" "${seeds[@]}"
 }
 
 # WAVE 7 — Secondary derivatives + archival. Reads wave 6 agent-sitrep output.
 # Merged with archival so agent-council/hypothesis-generator run in parallel
 # with vector-index/snapshot/entity-graph instead of serialising after them.
 wave_7_archival() {
-  run_wave "Final: archival + agent council (parallel)" \
-    "seed-hypothesis-generator.mjs:$TIMEOUT_LONG" \
-    "seed-agent-council.mjs:$TIMEOUT_COUNCIL" \
-    "seed-vector-index.mjs:$TIMEOUT_LONG" \
-    "seed-snapshot.mjs" \
-    "seed-entity-graph.mjs:$TIMEOUT_LONG"
+  local seeds=("seed-vector-index.mjs:$TIMEOUT_LONG" "seed-snapshot.mjs" "seed-entity-graph.mjs:$TIMEOUT_LONG")
+  [ "$AI_DUE" = "yes" ] && seeds+=("seed-hypothesis-generator.mjs:$TIMEOUT_LONG" "seed-agent-council.mjs:$TIMEOUT_COUNCIL")
+  run_wave "Final: archival + agent council (parallel)" "${seeds[@]}"
 }
 
 # ── Main ─────────────────────────────────────────────────────────────────────
@@ -197,6 +207,9 @@ echo "║  $(date -u '+%Y-%m-%d %H:%M UTC')                                    �
 echo "╚══════════════════════════════════════════════════════════╝"
 
 WAVE_FILTER="${1:-all}"
+case "$WAVE_FILTER ${2:-}" in
+  all*|"--wave 5"|"--wave 6"|"--wave 7") check_ai_budget ;;
+esac
 
 if [ "$WAVE_FILTER" = "--wave" ]; then
   WAVE_NUM="${2:-all}"
@@ -243,6 +256,22 @@ echo "════════════════════════�
 # Cleanup temp files
 rm -rf "$COUNT_DIR"
 
-# Exit 0 even if some seeds failed — we don't want to cancel the whole run.
-# The Telegram notification handles alerting on failures.
+# Hand the real result to the workflow so notifications can tell the truth
+if [ -n "${GITHUB_OUTPUT:-}" ]; then
+  {
+    echo "total=$TOTAL"
+    echo "passed=$PASSED"
+    echo "failed=$FAILED"
+    echo "skipped=$SKIPPED"
+    echo "failed_seeds=$FAILED_SEEDS"
+  } >> "$GITHUB_OUTPUT"
+fi
+
+# A few failing sources are normal. Most of them failing means something is
+# broken (Redis, network, secrets), so mark the run as failed.
+RAN=$(( PASSED + FAILED ))
+if [ "$RAN" -eq 0 ] || [ $(( FAILED * 2 )) -gt "$RAN" ]; then
+  echo "  RESULT: FAILED (more than half of the seeds failed)"
+  exit 1
+fi
 exit 0

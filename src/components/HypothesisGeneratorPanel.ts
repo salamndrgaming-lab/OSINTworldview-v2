@@ -2,7 +2,8 @@
  * Autonomous Hypothesis Generator Panel
  *
  * Displays AI-generated geopolitical hypotheses seeded every 3 hours
- * by Groq llama-3.3-70b-versatile analyzing live intelligence signals.
+ * by Groq analyzing live intelligence signals. If the AI is unavailable the
+ * seed publishes nothing, so everything shown here is real model output.
  *
  * Each hypothesis shows: title, probability bar, timeframe, category badge,
  * supporting signal citations, and AI reasoning.
@@ -134,7 +135,7 @@ export class HypothesisGeneratorPanel extends Panel {
       return;
     }
 
-    const modelLabel = model?.includes('fallback') ? '⚡ Keyword Engine' : '🤖 Groq AI';
+    const modelLabel = `🤖 ${this.esc(model || 'AI')} · model estimates, not calibrated forecasts`;
 
     list.innerHTML = hypotheses.map(h => this.renderHypothesis(h)).join('') +
       `<div style="text-align:center;padding:6px 0 4px;font-size:8px;color:var(--text-ghost)">${modelLabel} · Refreshes every 3h</div>`;

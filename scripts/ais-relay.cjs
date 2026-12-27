@@ -2572,7 +2572,11 @@ function classifyFetchLlm(titles, apiKey, apiUrl, model) {
         { role: 'user', content: prompt },
       ],
       temperature: 0,
-      max_tokens: titles.length * 40,
+      // gpt-oss models spend output tokens on hidden reasoning first; without
+      // headroom the answer comes back empty. See scripts/lib/groq-models.mjs.
+      ...(/gpt-oss/i.test(model)
+        ? { max_tokens: titles.length * 40 + 512, reasoning_effort: 'low', include_reasoning: false }
+        : { max_tokens: titles.length * 40 }),
     });
 
     const parsed = new URL(apiUrl);
@@ -2702,7 +2706,7 @@ async function seedClassify() {
   try {
     const apiKey = process.env.LLM_API_KEY || process.env.GROQ_API_KEY;
     const apiUrl = process.env.LLM_API_URL || 'https://api.groq.com/openai/v1/chat/completions';
-    const model = process.env.LLM_MODEL || 'llama-3.1-8b-instant';
+    const model = process.env.LLM_MODEL || process.env.GROQ_FAST_MODEL || 'openai/gpt-oss-20b';
     if (!apiKey) {
       console.log('[Classify] Skipped — no LLM_API_KEY or GROQ_API_KEY');
       return;

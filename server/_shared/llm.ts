@@ -1,5 +1,6 @@
 import { CHROME_UA } from './constants';
 import { isProviderAvailable } from './llm-health';
+import { GROQ_FAST_MODEL, modelParams } from './groq';
 
 export interface ProviderCredentials {
   apiUrl: string;
@@ -51,7 +52,7 @@ export function getProviderCredentials(provider: string): ProviderCredentials | 
     if (!apiKey) return null;
     return {
       apiUrl: 'https://api.groq.com/openai/v1/chat/completions',
-      model: 'llama-3.1-8b-instant',
+      model: GROQ_FAST_MODEL,
       headers: {
         'Authorization': `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
@@ -149,10 +150,9 @@ export async function callLlm(opts: LlmCallOptions): Promise<LlmCallResult | nul
         headers: { ...creds.headers, 'User-Agent': CHROME_UA },
         body: JSON.stringify({
           ...creds.extraBody,
-          model: creds.model,
           messages,
           temperature,
-          max_tokens: maxTokens,
+          ...modelParams(creds.model, maxTokens),
         }),
         signal: AbortSignal.timeout(timeoutMs),
       });

@@ -28,13 +28,12 @@ import {
   withRetry,
   runSeed,
 } from './_seed-utils.mjs';
+import { GROQ_MODEL, GROQ_FAST_MODEL, modelParams } from './lib/groq-models.mjs';
 
 loadEnvFile(import.meta.url);
 
 const CANONICAL_KEY = 'council:synthesis:v1';
 const CACHE_TTL = 10800; // 3h — matches seed cron interval
-const GROQ_MODEL = 'llama-3.1-70b-versatile';
-const GROQ_FAST_MODEL = 'llama-3.1-8b-instant';
 
 // ── Source keys to read from Redis ─────────────────────────────────────────
 const SOURCE_KEYS = {
@@ -48,7 +47,7 @@ const SOURCE_KEYS = {
   stocks:            'market:stocks-bootstrap:v1',
   conflicts:         'conflict:ucdp-events:v1',
   iranEvents:        'conflict:iran-events:v1',
-  missiles:          'conflict:missile-events:v1',
+  missiles:          'intelligence:missile-events:v1',
   theaterPosture:    'theater-posture:sebuf:stale:v1',
   riskScores:        'risk:scores:sebuf:stale:v1',
   outages:           'infra:outages:v1',
@@ -350,12 +349,11 @@ async function callLLM(systemPrompt, userPrompt, opts = {}) {
         method: 'POST',
         headers: { Authorization: `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model,
+          ...modelParams(model, maxTokens),
           messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: userPrompt },
           ],
-          max_tokens: maxTokens,
           temperature,
           response_format: { type: 'json_object' },
         }),
@@ -555,14 +553,12 @@ async function fetchCouncilAnalysis() {
   const digest = buildContextDigest(data);
   console.log(`  Context digest: ${digest.length} chars`);
 
-  // Phase 1: Run agents SEQUENTIALLY with 4s spacing.
-  // Groq free tier has 6000 TPM on llama-3.1-8b-instant. Each agent call uses
-  // ~2500 tokens (digest + system + response). Running concurrently burned
-  // through TPM budget and caused 4-5/6 agents to get 429'd. Sequential with
-  // 4s spacing = 1 call per 4s = ~15 calls/min = well under TPM limit.
-  // Total: 6 agents × ~5s call + 5 × 4s delay = ~50s. Well inside 240s timeout.
+  // Phase 1: Run agents SEQUENTIALLY with 20s spacing.
+  // Groq free tier allows 8K tokens/min on gpt-oss-20b. Each agent call uses
+  // ~2500 tokens (digest + system + response), so ~3 calls/min fit.
+  // Total: 6 agents × ~3s call + 5 × 20s delay = ~2 min. Inside 240s timeout.
   console.log('\n  Phase 1: Running 6 specialist agents (sequential, TPM-safe)...');
-  const AGENT_DELAY_MS = 4000;
+  const AGENT_DELAY_MS = 20_000;
   const agentResults = [];
   for (let i = 0; i < AGENTS.length; i++) {
     const result = await runAgent(AGENTS[i], digest);

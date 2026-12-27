@@ -35,6 +35,9 @@ jobs:
           node-version: '20'
       - run: npm install --ignore-scripts
 
+      - name: Preflight (Redis only)
+        run: node scripts/pilot-preflight.mjs --redis-only
+
       # Single master GDELT crawl — topics + persons + GKG
       - name: Run GDELT crawl
         timeout-minutes: 28
@@ -105,6 +108,10 @@ jobs:
       CLOUDFLARE_API_TOKEN:     ${{ secrets.CLOUDFLARE_API_TOKEN }}
       NASA_FIRMS_API_KEY:       ${{ secrets.NASA_FIRMS_API_KEY }}
       GROQ_API_KEY:             ${{ secrets.GROQ_API_KEY }}
+      # Optional repo Variables: override when Groq retires a model
+      GROQ_MODEL:               ${{ vars.GROQ_MODEL }}
+      GROQ_FAST_MODEL:          ${{ vars.GROQ_FAST_MODEL }}
+      AI_MIN_HOURS:             ${{ vars.AI_MIN_HOURS }}
       OPENROUTER_API_KEY:       ${{ secrets.OPENROUTER_API_KEY }}
       COINGECKO_API_KEY:        ${{ secrets.COINGECKO_API_KEY }}
       OTX_API_KEY:              ${{ secrets.OTX_API_KEY }}
@@ -135,16 +142,38 @@ jobs:
           node-version: '20'
       - run: npm install --ignore-scripts
 
+      - name: Preflight
+        run: node scripts/pilot-preflight.mjs
+
+      - name: Secure the Telegram webhook
+        continue-on-error: true
+        run: node scripts/register-telegram-webhook.mjs
+
       - name: Run seed waves
+        id: waves
         run: bash scripts/run-seeds.sh
 
       # Telegram completion notification
       - name: Notify Telegram on completion
         if: always()
         run: |
-          if [ "${{ job.status }}" = "success" ]; then
-            MSG="✅ <b>Seed Complete</b>%0A%0AAll data sources refreshed successfully.%0ATime: $(date -u '+%Y-%m-%d %H:%M UTC')%0A%0AUse /report for the latest intelligence brief."
+          [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ] || exit 0
+          NOW="$(date -u '+%Y-%m-%d %H:%M UTC')"
+          if [ -z "$TOTAL" ]; then
+            MSG="❌ Seed run did not start. The preflight check failed. $NOW"
+          elif [ "$JOB_STATUS" != "success" ]; then
+            MSG="❌ Seed run failed: $FAILED of $TOTAL sources failed. $NOW Failed:$FAILED_SEEDS"
+          elif [ "$FAILED" != "0" ]; then
+            MSG="⚠️ Seed run finished: $PASSED updated, $FAILED failed, $SKIPPED skipped. $NOW Failed:$FAILED_SEEDS"
           else
-            MSG="⚠️ <b>Seed Finished (with warnings)</b>%0A%0ASome data sources may have failed.%0ATime: $(date -u '+%Y-%m-%d %H:%M UTC')%0A%0AUse /status to check data availability."
+            MSG="✅ Seed run finished: $PASSED updated, $SKIPPED skipped. $NOW"
           fi
-          curl -s "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage?chat_id=${TELEGRAM_CHAT_ID}&text=${MSG}&parse_mode=HTML" > /dev/null
+          curl -sS --fail -o /dev/null "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" --data-urlencode "text=${MSG}" || echo "Telegram notification failed"
+        env:
+          JOB_STATUS:   ${{ job.status }}
+          TOTAL:        ${{ steps.waves.outputs.total }}
+          PASSED:       ${{ steps.waves.outputs.passed }}
+          FAILED:       ${{ steps.waves.outputs.failed }}
+          SKIPPED:      ${{ steps.waves.outputs.skipped }}
+          FAILED_SEEDS: ${{ steps.waves.outputs.failed_seeds }}

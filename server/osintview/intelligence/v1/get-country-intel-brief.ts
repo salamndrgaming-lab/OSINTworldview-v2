@@ -5,7 +5,7 @@ import type {
 } from '../../../../src/generated/server/osintview/intelligence/v1/service_server';
 
 import { cachedFetchJson } from '../../../_shared/redis';
-import { UPSTREAM_TIMEOUT_MS, GROQ_API_URL, GROQ_MODEL, TIER1_COUNTRIES, sha256Hex } from './_shared';
+import { UPSTREAM_TIMEOUT_MS, GROQ_API_URL, GROQ_MODEL, modelParams, TIER1_COUNTRIES, sha256Hex } from './_shared';
 import { CHROME_UA } from '../../../_shared/constants';
 import { isProviderAvailable } from '../../../_shared/llm-health';
 
@@ -86,13 +86,12 @@ Rules:
           method: 'POST',
           headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', 'User-Agent': CHROME_UA },
           body: JSON.stringify({
-            model,
             messages: [
               { role: 'system', content: systemPrompt },
               { role: 'user', content: userPromptParts.join('\n\n') },
             ],
             temperature: 0.4,
-            max_tokens: 900,
+            ...modelParams(model, 900),
           }),
           signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
         });

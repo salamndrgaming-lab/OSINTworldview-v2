@@ -12,12 +12,12 @@
  */
 
 import { loadEnvFile, CHROME_UA, getRedisCredentials, runSeed, maskToken } from './_seed-utils.mjs';
+import { GROQ_FAST_MODEL as GROQ_MODEL, modelParams } from './lib/groq-models.mjs';
 
 loadEnvFile(import.meta.url);
 
 const CANONICAL_KEY = 'news:insights:v1';
 const CACHE_TTL = 10800; // 3h — survives 1 missed cron cycle (was 1800s)
-const GROQ_MODEL = 'llama-3.1-8b-instant';
 
 // Keys to read from Redis for building context
 const SOURCE_KEYS = {
@@ -161,12 +161,11 @@ Rules:
         method: 'POST',
         headers: { Authorization: `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: GROQ_MODEL,
           messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: userPrompt },
           ],
-          max_tokens: 300,
+          ...modelParams(GROQ_MODEL, 300),
           temperature: 0.3,
         }),
         signal: AbortSignal.timeout(15000),

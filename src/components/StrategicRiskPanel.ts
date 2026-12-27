@@ -283,7 +283,12 @@ export class StrategicRiskPanel extends Panel {
             <div class="learning-bar" style="width: ${progress}%"></div>
           </div>
         </div>`
-      : '';
+      : this.freshnessSummary.overallStatus === 'limited'
+        ? `<div class="risk-status-banner risk-status-learning">
+          <span class="risk-status-icon">⚠️</span>
+          <span class="risk-status-text">Partial data: ${this.freshnessSummary.coveragePercent}% of risk sources are reporting. The score may be too low.</span>
+        </div>`
+        : '';
 
     return `
       <div class="strategic-risk-panel">
@@ -456,13 +461,14 @@ export class StrategicRiskPanel extends Panel {
         return;
       }
 
-      // Render full data view — partial data is handled gracefully by CII baselines
-      // Only show insufficient state if zero sources after 60s (true failure)
-      const uptime = performance.now();
-      const html =
-        this.freshnessSummary.overallStatus === 'insufficient' && uptime > 60_000 && !this.usedCachedScores
-          ? this.renderInsufficientData()
-          : this.renderFullData();
+      // Without any risk source the score is just its floor and reads as "LOW".
+      // Show loading at first, then say plainly that risk cannot be assessed.
+      const noData = this.freshnessSummary.overallStatus === 'insufficient' && !this.usedCachedScores;
+      if (noData && performance.now() < 20_000) {
+        this.showLoading();
+        return;
+      }
+      const html = noData ? this.renderInsufficientData() : this.renderFullData();
 
       this.content.innerHTML = html;
       this.attachEventListeners();

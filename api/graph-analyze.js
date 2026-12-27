@@ -1,4 +1,6 @@
 import { getCorsHeaders, isDisallowedOrigin } from './_cors.js';
+import { GROQ_MODEL, modelParams } from './_groq.js';
+import { guardAi } from './_ai-guard.js';
 
 export const config = { runtime: 'edge', maxDuration: 25 };
 
@@ -42,6 +44,14 @@ export default async function handler(req) {
       });
     }
 
+    const refused = await guardAi(req);
+    if (refused) {
+      return new Response(JSON.stringify({ error: refused.error, analysis: null }), {
+        status: refused.status,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
     // Truncate to prevent abuse
     const truncated = graphDesc.slice(0, 4000);
 
@@ -52,7 +62,6 @@ export default async function handler(req) {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'llama-3.3-70b-versatile',
         messages: [
           {
             role: 'system',
@@ -77,15 +86,15 @@ Be direct, factual, and specific. Reference actual entity names and connections 
             content: `Analyze this intelligence link graph:\n\n${truncated}`,
           },
         ],
-        max_tokens: 500,
+        ...modelParams(GROQ_MODEL, 500),
         temperature: 0.3,
       }),
       signal: AbortSignal.timeout(20_000),
     });
 
     if (!resp.ok) {
-      const errText = await resp.text().catch(() => 'unknown');
-      return new Response(JSON.stringify({ error: `Groq API error: ${resp.status}`, detail: errText, analysis: null }), {
+      console.error('[graph-analyze] Groq', resp.status, (await resp.text().catch(() => '')).slice(0, 200));
+      return new Response(JSON.stringify({ error: 'AI analysis is temporarily unavailable', analysis: null }), {
         status: 200,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
@@ -99,7 +108,8 @@ Be direct, factual, and specific. Reference actual entity names and connections 
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   } catch (err) {
-    return new Response(JSON.stringify({ error: 'Analysis failed', detail: String(err), analysis: null }), {
+    console.error('[graph-analyze]', err);
+    return new Response(JSON.stringify({ error: 'Analysis failed', analysis: null }), {
       status: 200,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });

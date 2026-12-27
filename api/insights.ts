@@ -1,3 +1,8 @@
+// @ts-expect-error — JS module, no declaration file
+import { GROQ_MODEL, modelParams } from './_groq.js';
+// @ts-expect-error — JS module, no declaration file
+import { guardAi } from './_ai-guard.js';
+
 export const config = {
   runtime: 'edge',
 };
@@ -26,15 +31,25 @@ async function redisGet(key: string, url: string, token: string): Promise<unknow
   } catch { return null; }
 }
 
+/** Read an array field from an untyped payload. */
+function rows(payload: unknown, field: string): Array<Record<string, unknown>> {
+  const value = (payload as Record<string, unknown> | null)?.[field];
+  return Array.isArray(value) ? value : [];
+}
+const str = (v: unknown): string => (v == null ? '?' : String(v).slice(0, 160));
+const when = (v: unknown): string => {
+  const d = new Date(Number(v));
+  return Number.isNaN(d.getTime()) ? 'time unknown' : `${d.toISOString().slice(0, 16)}Z`;
+};
+
 async function callGroq(messages: GroqMessage[], apiKey: string): Promise<{ content: string; model: string }> {
   const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({
-      model: 'llama-3.3-70b-versatile',
       messages,
       temperature: 0.3,
-      max_tokens: 3000,
+      ...modelParams(GROQ_MODEL, 3000),
       response_format: { type: 'json_object' },
     }),
   });
@@ -45,29 +60,47 @@ async function callGroq(messages: GroqMessage[], apiKey: string): Promise<{ cont
   const data: GroqResponse = await res.json();
   return {
     content: data.choices[0]?.message?.content || '{}',
-    model: data.model || 'llama-3.3-70b-versatile',
+    model: data.model || GROQ_MODEL,
   };
 }
 
-export default async function handler(_request: Request): Promise<Response> {
+/**
+ * "No assessment" must never look like "all calm": respond 503 with
+ * threatLevel 'unknown' so callers that check resp.ok fall back properly.
+ */
+function unavailable(reason: string, status = 503): Response {
+  return new Response(
+    JSON.stringify({ brief: '', error: reason, generatedAt: new Date().toISOString(), model: null, insights: [], threatLevel: 'unknown', topTrends: [] }),
+    { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } }
+  );
+}
+
+const RESULT_KEY = 'intelligence:api-insights:v1';
+
+function ok(body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 's-maxage=120, stale-while-revalidate=300' },
+  });
+}
+
+export default async function handler(req: Request): Promise<Response> {
   const GROQ_API_KEY = process.env.GROQ_API_KEY || '';
-  const KV_REST_API_URL = process.env.KV_REST_API_URL || '';
-  const KV_REST_API_TOKEN = process.env.KV_REST_API_TOKEN || '';
+  const KV_REST_API_URL = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '';
+  const KV_REST_API_TOKEN = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '';
 
   if (!GROQ_API_KEY || !KV_REST_API_URL) {
-    return new Response(
-      JSON.stringify({ brief: 'Groq API not configured.', generatedAt: new Date().toISOString(), model: 'offline', insights: [], threatLevel: 'stable', topTrends: [] }),
-      { status: 200, headers: { 'Content-Type': 'application/json' } }
-    );
+    return unavailable('AI analysis is not configured');
   }
 
   try {
-    const [poiData, threatsData, marketsData, newsData, quakesData] = await Promise.all([
+    const [poiData, strikesData, signalsData, marketsData, newsData, quakesData] = await Promise.all([
       redisGet('intelligence:poi:v1', KV_REST_API_URL, KV_REST_API_TOKEN),
-      redisGet('intelligence:threats', KV_REST_API_URL, KV_REST_API_TOKEN),
-      redisGet('intelligence:markets', KV_REST_API_URL, KV_REST_API_TOKEN),
-      redisGet('intelligence:news', KV_REST_API_URL, KV_REST_API_TOKEN),
-      redisGet('intelligence:quakes', KV_REST_API_URL, KV_REST_API_TOKEN),
+      redisGet('intelligence:missile-events:v1', KV_REST_API_URL, KV_REST_API_TOKEN),
+      redisGet('intelligence:cross-source-signals:v1', KV_REST_API_URL, KV_REST_API_TOKEN),
+      redisGet('market:stocks-bootstrap:v1', KV_REST_API_URL, KV_REST_API_TOKEN),
+      redisGet('intelligence:gdelt-intel:v1', KV_REST_API_URL, KV_REST_API_TOKEN),
+      redisGet('seismology:earthquakes:v1', KV_REST_API_URL, KV_REST_API_TOKEN),
     ]);
 
     const contextParts: string[] = [];
@@ -80,18 +113,33 @@ export default async function handler(_request: Request): Promise<Response> {
       contextParts.push(`## Tracked Persons of Interest (${persons.length} total)\n${poiSummary}`);
     }
 
-    if (threatsData) {
-      contextParts.push(`## Current Threat Reports\n${typeof threatsData === 'string' ? threatsData : JSON.stringify(threatsData).slice(0, 1500)}`);
-    }
-    if (marketsData) {
-      contextParts.push(`## Market Data\n${typeof marketsData === 'string' ? marketsData : JSON.stringify(marketsData).slice(0, 800)}`);
-    }
-    if (newsData) {
-      contextParts.push(`## Recent News Headlines\n${typeof newsData === 'string' ? newsData : JSON.stringify(newsData).slice(0, 1200)}`);
-    }
-    if (quakesData) {
-      contextParts.push(`## Seismic Activity\n${typeof quakesData === 'string' ? quakesData : JSON.stringify(quakesData).slice(0, 500)}`);
-    }
+    const strikes = rows(strikesData, 'events').slice(0, 12)
+      .map((e) => `${str(e.title)} [${str(e.locationName)}, ${str(e.severity)}, ${when(e.timestamp)}]`);
+    if (strikes.length) contextParts.push(`## Reported Strikes\n${strikes.join('\n')}`);
+
+    const signals = rows(signalsData, 'signals').slice(0, 10)
+      .map((x) => `${str(x.summary)} [${str(x.severity).replace('CROSS_SOURCE_SIGNAL_SEVERITY_', '')}]`);
+    if (signals.length) contextParts.push(`## Cross-Source Signals\n${signals.join('\n')}`);
+
+    const quotes = rows(marketsData, 'quotes').slice(0, 12)
+      .map((q) => `${str(q.display || q.symbol)}: ${str(q.price)} (${str(q.change)}%)`);
+    if (quotes.length) contextParts.push(`## Market Data\n${quotes.join(', ')}`);
+
+    const headlines = rows(newsData, 'topics')
+      .flatMap((t) => rows(t, 'articles').slice(0, 3).map((a) => `[${str(t.id)}] ${str(a.title)}`)).slice(0, 18);
+    if (headlines.length) contextParts.push(`## Recent News Headlines\n${headlines.join('\n')}`);
+
+    const quakes = rows(quakesData, 'earthquakes').filter((q) => Number(q.magnitude) >= 5).slice(0, 6)
+      .map((q) => `M${str(q.magnitude)} ${str(q.place)} (${when(q.occurredAt)})`);
+    if (quakes.length) contextParts.push(`## Seismic Activity\n${quakes.join('\n')}`);
+
+    // Do not ask a model to assess the world from nothing.
+    if (contextParts.length === 0) return unavailable('No intelligence data is available right now');
+
+    const cached = await redisGet(RESULT_KEY, KV_REST_API_URL, KV_REST_API_TOKEN);
+    if (cached) return ok(cached);
+    const refused = await guardAi(req);
+    if (refused) return unavailable(refused.error, refused.status);
 
     const context = contextParts.join('\n\n');
 
@@ -123,9 +171,7 @@ Respond with ONLY valid JSON matching this exact schema:
 Generate 5-12 insights. Be specific, analytical, and actionable.
 Current timestamp: ${new Date().toISOString()}`;
 
-    const userMessage = context.length > 100
-      ? `Analyze this intelligence data and produce your assessment:\n\n${context}`
-      : 'No intelligence data currently available. Produce a brief status report noting the data gap.';
+    const userMessage = `Analyze this intelligence data and produce your assessment:\n\n${context}`;
 
     const { content, model } = await callGroq(
       [{ role: 'system', content: systemPrompt }, { role: 'user', content: userMessage }],
@@ -144,14 +190,16 @@ Current timestamp: ${new Date().toISOString()}`;
       }
     }
 
+    if (!parsed.brief) return unavailable('AI analysis is temporarily unavailable');
     const response = {
-      brief: (parsed.brief as string) || 'Analysis unavailable.',
+      brief: String(parsed.brief),
+      worldBrief: String(parsed.brief), // name used by AutoBrief and the what-if simulator
       generatedAt: new Date().toISOString(),
       model,
       insights: Array.isArray(parsed.insights) ? parsed.insights : [],
       threatLevel: ['stable', 'elevated', 'high', 'critical'].includes(parsed.threatLevel as string)
         ? parsed.threatLevel as string
-        : 'stable',
+        : 'unknown',
       topTrends: Array.isArray(parsed.topTrends) ? (parsed.topTrends as string[]).slice(0, 5) : [],
     };
 
@@ -169,15 +217,16 @@ Current timestamp: ${new Date().toISOString()}`;
       region: insight.region || undefined,
     }));
 
-    return new Response(JSON.stringify(response), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json', 'Cache-Control': 's-maxage=120, stale-while-revalidate=300' },
-    });
+    // One AI call serves everyone for half an hour.
+    await fetch(KV_REST_API_URL, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${KV_REST_API_TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(['SET', RESULT_KEY, JSON.stringify(response), 'EX', 1800]),
+      signal: AbortSignal.timeout(3_000),
+    }).catch(() => undefined);
+    return ok(response);
   } catch (err) {
     console.error('[/api/insights] Error:', err);
-    return new Response(
-      JSON.stringify({ brief: `Analysis temporarily unavailable: ${(err as Error).message}`, generatedAt: new Date().toISOString(), model: 'error', insights: [], threatLevel: 'stable', topTrends: [] }),
-      { status: 200, headers: { 'Content-Type': 'application/json' } }
-    );
+    return unavailable('AI analysis is temporarily unavailable');
   }
 }

@@ -8,11 +8,12 @@ import { cachedFetchJson } from '../../../_shared/redis';
 import { sha256Hex } from './_shared';
 import { CHROME_UA } from '../../../_shared/constants';
 import { isProviderAvailable } from '../../../_shared/llm-health';
+import { GROQ_FAST_MODEL, modelParams } from '../../../_shared/groq';
 
 const DEDUCT_TIMEOUT_MS = 120_000;
 const DEDUCT_CACHE_TTL = 3600;
 const DEFAULT_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
-const DEFAULT_MODEL = 'llama-3.1-8b-instant';
+const DEFAULT_MODEL = GROQ_FAST_MODEL;
 
 export async function deductSituation(
     _ctx: ServerContext,
@@ -64,13 +65,12 @@ Your task is to DEDUCT the situation in a near timeline (e.g. 24 hours to a few 
                         'User-Agent': CHROME_UA
                     },
                     body: JSON.stringify({
-                        model,
                         messages: [
                             { role: 'system', content: systemPrompt },
                             { role: 'user', content: userPrompt },
                         ],
                         temperature: 0.3,
-                        max_tokens: 1500,
+                        ...modelParams(model, 1500),
                     }),
                     signal: AbortSignal.timeout(DEDUCT_TIMEOUT_MS),
                 });

@@ -46,6 +46,8 @@ export function loadSharedConfig(filename) {
 }
 
 export function loadEnvFile(metaUrl) {
+  // Set by the local pilot, which passes the exact environment a seed may use
+  if (process.env.SKIP_ENV_FILE === '1') return;
   const __dirname = metaUrl ? dirname(fileURLToPath(metaUrl)) : process.cwd();
   const candidates = [
     join(__dirname, '..', '.env.local'),

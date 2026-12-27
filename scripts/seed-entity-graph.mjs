@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 
-// seed-entity-graph.mjs — Builds and updates a knowledge graph in Neo4j AuraDB
-// from OSINTview's intelligence data. Creates nodes for persons, countries,
-// events, and regions, then links them with typed relationships.
+// seed-entity-graph.mjs — Builds the knowledge graph from OSINTview's data.
+// 1. Writes the Redis snapshot the Link Graph panel reads (lib/entity-graph.mjs).
+// 2. If Neo4j is configured and awake, also updates the long-term graph there.
+// The panel must keep working when Neo4j is paused, so step 1 always runs first.
 //
 // Node types:
 //   (:Person)   — POI with name, role, riskLevel, region
@@ -18,7 +19,8 @@
 //   (Country)-[:IN_REGION]->(Region)
 //   (Country)-[:CONFLICT_FORECAST {risk}]->(Country)  — self-referencing forecast data
 
-import { loadEnvFile, getRedisCredentials, sleep } from './_seed-utils.mjs';
+import { loadEnvFile, getRedisCredentials, sleep, writeExtraKeyWithMeta } from './_seed-utils.mjs';
+import { buildEntityGraph } from './lib/entity-graph.mjs';
 
 loadEnvFile(import.meta.url);
 
@@ -30,10 +32,7 @@ function getNeo4jCredentials() {
   const password = process.env.NEO4J_PASSWORD;
   const database = process.env.NEO4J_DATABASE || 'neo4j';
 
-  if (!uri || !password) {
-    console.error('Missing NEO4J_URI or NEO4J_PASSWORD');
-    process.exit(0);
-  }
+  if (!uri || !password) return null;
 
   // Convert bolt/neo4j URI to AuraDB Query API v2 endpoint
   // neo4j+s://xxxxx.databases.neo4j.io -> https://xxxxx.databases.neo4j.io/db/<database>/query/v2
@@ -374,34 +373,8 @@ function buildUnrestStatements(unrestData) {
 // ---------- Main ----------
 
 async function main() {
-  const neo4j = getNeo4jCredentials();
   const redis = getRedisCredentials();
-
   console.log('=== Entity Graph Seed ===');
-  console.log(`  Neo4j: ${neo4j.queryUrl}`);
-
-  // Test Neo4j connectivity
-  try {
-    await runCypher(neo4j.queryUrl, neo4j.authToken, [{ query: 'RETURN 1 AS ok' }]);
-    console.log('  Neo4j: Connected ✅');
-  } catch (err) {
-    console.error(`  Neo4j connection failed: ${err.message}`);
-    process.exit(0);
-  }
-
-  // Create indexes for performance (idempotent)
-  console.log('  Creating indexes...');
-  try {
-    await runCypher(neo4j.queryUrl, neo4j.authToken, [
-      { query: 'CREATE INDEX person_name IF NOT EXISTS FOR (p:Person) ON (p.name)' },
-      { query: 'CREATE INDEX country_code IF NOT EXISTS FOR (c:Country) ON (c.code)' },
-      { query: 'CREATE INDEX event_id IF NOT EXISTS FOR (e:Event) ON (e.eventId)' },
-      { query: 'CREATE INDEX region_name IF NOT EXISTS FOR (r:Region) ON (r.name)' },
-    ]);
-    console.log('  Indexes: OK');
-  } catch (err) {
-    console.warn(`  Index creation warning: ${err.message}`);
-  }
 
   // Read all data sources from Redis
   const [poi, forecasts, missiles, diseases, unrest] = await Promise.all([
@@ -418,6 +391,47 @@ async function main() {
   console.log(`    Missiles: ${missiles?.events?.length ?? 0}`);
   console.log(`    Diseases: ${diseases?.events?.length ?? 0}`);
   console.log(`    Unrest: ${(unrest?.events || unrest?.topics?.flatMap(t => t.events || []))?.length ?? 0}`);
+
+  const graph = buildEntityGraph({ poi, forecasts, missiles, diseases, unrest });
+  if (graph.nodes.length === 0) {
+    console.log('  No data to graph — exiting');
+    process.exit(0);
+  }
+  await writeExtraKeyWithMeta('intelligence:entity-graph:v1', graph, 43200, graph.nodeCount, 'seed-meta:intelligence:entity-graph');
+  console.log(`  Redis snapshot: ${graph.nodeCount} nodes, ${graph.linkCount} links`);
+
+  const neo4j = getNeo4jCredentials();
+  if (!neo4j) {
+    console.log('  Neo4j: not configured, long-term graph not updated');
+    console.log('=== Done ===');
+    process.exit(0);
+  }
+  console.log(`  Neo4j: ${neo4j.queryUrl}`);
+
+  // Test Neo4j connectivity
+  try {
+    await runCypher(neo4j.queryUrl, neo4j.authToken, [{ query: 'RETURN 1 AS ok' }]);
+    console.log('  Neo4j: Connected ✅');
+  } catch (err) {
+    // Free AuraDB instances pause when idle; resume at console.neo4j.io
+    console.warn(`  Neo4j unavailable, long-term graph not updated: ${err.message}`);
+    console.log('=== Done ===');
+    process.exit(0);
+  }
+
+  // Create indexes for performance (idempotent)
+  console.log('  Creating indexes...');
+  try {
+    await runCypher(neo4j.queryUrl, neo4j.authToken, [
+      { query: 'CREATE INDEX person_name IF NOT EXISTS FOR (p:Person) ON (p.name)' },
+      { query: 'CREATE INDEX country_code IF NOT EXISTS FOR (c:Country) ON (c.code)' },
+      { query: 'CREATE INDEX event_id IF NOT EXISTS FOR (e:Event) ON (e.eventId)' },
+      { query: 'CREATE INDEX region_name IF NOT EXISTS FOR (r:Region) ON (r.name)' },
+    ]);
+    console.log('  Indexes: OK');
+  } catch (err) {
+    console.warn(`  Index creation warning: ${err.message}`);
+  }
 
   // Build all Cypher statements
   const allStatements = [
@@ -459,285 +473,6 @@ async function main() {
   }
 
   console.log(`  Executed: ${executed}/${allStatements.length} (${errors} errors)`);
-
-  // ── Write Redis snapshot for the API + Link Graph panel ────────────────────
-  // The API reads intelligence:entity-graph:v1 from Redis, not from Neo4j directly.
-  // Build a simplified graph from the same source data and persist it.
-  const REDIS_GRAPH_KEY = 'intelligence:entity-graph:v1';
-  const REDIS_GRAPH_TTL = 21600; // 6h — survives 2 missed cron cycles
-
-  try {
-    const nodes = [];
-    const links = [];
-    const nodeIds = new Set();
-
-    // POI persons → Person nodes
-    const persons = poi?.persons || [];
-    for (const p of persons) {
-      const id = 'person-' + (p.name || '').toLowerCase().replace(/\s+/g, '-');
-      if (!id || nodeIds.has(id)) continue;
-      nodeIds.add(id);
-      nodes.push({
-        id,
-        label: p.name || 'Unknown',
-        type: 'Person',
-        source: 'seed',
-        confidence: 0.9,
-        country: p.country || p.region || '',
-        role: p.role || '',
-        riskLevel: p.riskLevel || p.threatLevel || 'low',
-        mentions: p.mentionCount || p.mentions || 0,
-        lastSeen: Date.now(),
-      });
-
-      // Link person to country
-      if (p.country || p.region) {
-        const countryId = 'country-' + (p.country || p.region || '').toLowerCase().replace(/\s+/g, '-');
-        if (!nodeIds.has(countryId)) {
-          nodeIds.add(countryId);
-          nodes.push({
-            id: countryId,
-            label: p.country || p.region || '',
-            type: 'Country',
-            source: 'seed',
-            confidence: 1.0,
-            lastSeen: Date.now(),
-          });
-        }
-        const role = (p.role || '').toLowerCase();
-        const isLeader = role.includes('president') || role.includes('prime minister') || role.includes('leader') || role.includes('supreme');
-        links.push({
-          source: id,
-          target: countryId,
-          type: isLeader ? 'LEADS' : 'LOCATED_IN',
-          weight: isLeader ? 3 : 1,
-          context: isLeader
-            ? `${p.name} serves as ${p.role || 'leader'} of ${p.country || p.region}`
-            : `${p.name} is associated with ${p.country || p.region}${p.role ? ' (' + p.role + ')' : ''}`,
-        });
-      }
-
-      // Link person to organization if role suggests one
-      const orgMatch = (p.role || '').match(/(?:of|at|for)\s+(?:the\s+)?(.+)/i);
-      if (orgMatch) {
-        const orgName = orgMatch[1].trim();
-        if (orgName.length > 2 && orgName.length < 60) {
-          const orgId = 'org-' + orgName.toLowerCase().replace(/\s+/g, '-');
-          if (!nodeIds.has(orgId)) {
-            nodeIds.add(orgId);
-            nodes.push({
-              id: orgId,
-              label: orgName,
-              type: 'Organization',
-              source: 'seed',
-              confidence: 0.8,
-              lastSeen: Date.now(),
-            });
-          }
-          links.push({
-            source: id,
-            target: orgId,
-            type: 'MEMBER_OF',
-            weight: 2,
-            context: `${p.name} holds role "${p.role}" in ${orgName}`,
-          });
-        }
-      }
-    }
-
-    // Conflict forecasts → Country-Country links
-    const fcs = forecasts?.forecasts || [];
-    for (const fc of fcs.slice(0, 30)) {
-      const countryId = 'country-' + (fc.countryName || fc.country || '').toLowerCase().replace(/\s+/g, '-');
-      if (!countryId || countryId === 'country-') continue;
-      if (!nodeIds.has(countryId)) {
-        nodeIds.add(countryId);
-        nodes.push({
-          id: countryId,
-          label: fc.countryName || fc.country || '',
-          type: 'Country',
-          source: 'seed',
-          confidence: 1.0,
-          riskLevel: fc.riskLevel || 'medium',
-          lastSeen: Date.now(),
-        });
-      }
-    }
-
-    // Missile events → Event nodes linked to countries
-    const missileEvents = missiles?.events || [];
-    for (const ev of missileEvents.slice(0, 20)) {
-      const evId = 'event-' + (ev.id || ev.title || '').toLowerCase().replace(/[^a-z0-9]/g, '-').slice(0, 40);
-      if (!evId || evId === 'event-' || nodeIds.has(evId)) continue;
-      nodeIds.add(evId);
-      const evLabel = (ev.title || 'Missile Event').slice(0, 60);
-      nodes.push({
-        id: evId,
-        label: evLabel,
-        type: 'Event',
-        subtype: 'missile_strike',
-        source: 'seed',
-        confidence: 0.8,
-        severity: ev.severity || 'unknown',
-        country: ev.country || ev.region || '',
-        location: ev.locationName || '',
-        lastSeen: ev.timestamp || Date.now(),
-      });
-
-      // Link to location (city/region) if available
-      if (ev.locationName) {
-        const locId = 'location-' + ev.locationName.toLowerCase().replace(/\s+/g, '-');
-        if (!nodeIds.has(locId)) {
-          nodeIds.add(locId);
-          nodes.push({ id: locId, label: ev.locationName, type: 'Location', source: 'seed', confidence: 0.8, lastSeen: Date.now() });
-        }
-        links.push({
-          source: evId, target: locId, type: 'OCCURRED_AT', weight: 2,
-          context: `${ev.eventType || 'Strike'} reported at ${ev.locationName}${ev.severity ? ' (severity: ' + ev.severity + ')' : ''}`,
-        });
-      }
-
-      if (ev.country || ev.region) {
-        const tgtId = 'country-' + (ev.country || ev.region || '').toLowerCase().replace(/\s+/g, '-');
-        if (!nodeIds.has(tgtId)) {
-          nodeIds.add(tgtId);
-          nodes.push({ id: tgtId, label: ev.country || ev.region, type: 'Country', source: 'seed', confidence: 1.0, lastSeen: Date.now() });
-        }
-        links.push({
-          source: evId, target: tgtId, type: 'TARGETS', weight: 2,
-          context: `${ev.eventType || 'Missile strike'} targeting ${ev.country || ev.region}${ev.locationName ? ' at ' + ev.locationName : ''}`,
-        });
-      }
-    }
-
-    // Disease outbreaks → Event nodes linked to countries
-    const diseaseEvents = diseases?.events || [];
-    for (const ev of diseaseEvents.slice(0, 20)) {
-      const evId = 'event-disease-' + (ev.id || ev.title || '').toLowerCase().replace(/[^a-z0-9]/g, '-').slice(0, 40);
-      if (!evId || evId === 'event-disease-' || nodeIds.has(evId)) continue;
-      nodeIds.add(evId);
-      const evLabel = (ev.title || `${ev.diseaseType || 'Disease'} Outbreak`).slice(0, 60);
-      nodes.push({
-        id: evId,
-        label: evLabel,
-        type: 'Event',
-        subtype: 'disease_outbreak',
-        source: 'seed',
-        confidence: 0.8,
-        severity: ev.severity || 'unknown',
-        country: ev.country || '',
-        lastSeen: ev.timestamp || Date.now(),
-      });
-
-      const countryCode = locationToCountry(ev.country);
-      if (countryCode || ev.country) {
-        const countryLabel = ev.country || countryCode;
-        const tgtId = 'country-' + (countryLabel).toLowerCase().replace(/\s+/g, '-');
-        if (!nodeIds.has(tgtId)) {
-          nodeIds.add(tgtId);
-          nodes.push({ id: tgtId, label: countryLabel, type: 'Country', source: 'seed', confidence: 1.0, lastSeen: Date.now() });
-        }
-        links.push({
-          source: evId, target: tgtId, type: 'TARGETS', weight: 1,
-          context: `${ev.diseaseType || 'Disease'} outbreak reported in ${countryLabel}${ev.severity ? ' (severity: ' + ev.severity + ')' : ''}`,
-        });
-      }
-    }
-
-    // Unrest / protest events → Event nodes linked to countries
-    const unrestEvents = unrest?.events || (unrest?.topics?.flatMap(t => t.events || []) || []);
-    for (const ev of unrestEvents.slice(0, 20)) {
-      const loc = ev.location?.name || ev.country || '';
-      const evId = 'event-unrest-' + (ev.id || loc + '-' + (ev.description || '').slice(0, 20)).toLowerCase().replace(/[^a-z0-9]/g, '-').slice(0, 40);
-      if (!evId || evId === 'event-unrest-' || nodeIds.has(evId)) continue;
-      nodeIds.add(evId);
-      const evLabel = (ev.description || ev.title || `Unrest in ${loc}`).slice(0, 60);
-      nodes.push({
-        id: evId,
-        label: evLabel,
-        type: 'Event',
-        subtype: ev.eventType || ev.type || 'civil_unrest',
-        source: 'seed',
-        confidence: 0.75,
-        severity: (ev.severityLevel || ev.severity || 'unknown').toLowerCase(),
-        location: loc,
-        lastSeen: Date.now(),
-      });
-
-      // Link to location
-      if (loc) {
-        const locId = 'location-' + loc.toLowerCase().replace(/\s+/g, '-');
-        if (!nodeIds.has(locId)) {
-          nodeIds.add(locId);
-          nodes.push({ id: locId, label: loc, type: 'Location', source: 'seed', confidence: 0.7, lastSeen: Date.now() });
-        }
-        links.push({
-          source: evId, target: locId, type: 'OCCURRED_AT', weight: 1,
-          context: `${ev.eventType || 'Unrest'} event at ${loc}`,
-        });
-      }
-
-      const countryCode = locationToCountry(loc);
-      if (countryCode) {
-        const countryLabel = loc; // best available
-        const tgtId = 'country-' + countryLabel.toLowerCase().replace(/\s+/g, '-');
-        if (!nodeIds.has(tgtId)) {
-          nodeIds.add(tgtId);
-          nodes.push({ id: tgtId, label: countryLabel, type: 'Country', source: 'seed', confidence: 1.0, lastSeen: Date.now() });
-        }
-        links.push({
-          source: evId, target: tgtId, type: 'TARGETS', weight: 1,
-          context: `${ev.eventType || 'Civil unrest'} event in ${countryLabel}`,
-        });
-      }
-    }
-
-    // Conflict forecast countries → Region nodes + links
-    for (const fc of fcs.slice(0, 30)) {
-      const code = fc.countryCode;
-      if (!code) continue;
-      const region = getRegion(code);
-      if (region === 'Other') continue;
-      const countryId = 'country-' + (fc.countryName || fc.country || '').toLowerCase().replace(/\s+/g, '-');
-      if (!nodeIds.has(countryId)) continue; // only link countries we already have
-      const regionId = 'region-' + region.toLowerCase().replace(/\s+/g, '-');
-      if (!nodeIds.has(regionId)) {
-        nodeIds.add(regionId);
-        nodes.push({ id: regionId, label: region, type: 'Region', source: 'seed', confidence: 1.0, lastSeen: Date.now() });
-      }
-      links.push({
-        source: countryId, target: regionId, type: 'IN_REGION', weight: 1,
-        context: `${fc.countryName || code} is in the ${region} region`,
-      });
-    }
-
-    const graphPayload = {
-      nodes,
-      links,
-      nodeCount: nodes.length,
-      linkCount: links.length,
-      builtAt: new Date().toISOString(),
-      source: 'seed-entity-graph',
-    };
-
-    const payload = JSON.stringify(graphPayload);
-    const mb = (Buffer.byteLength(payload, 'utf8') / 1048576).toFixed(2);
-
-    const writeResp = await fetch(redis.url, {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + redis.token, 'Content-Type': 'application/json' },
-      body: JSON.stringify(['SET', REDIS_GRAPH_KEY, payload, 'EX', REDIS_GRAPH_TTL]),
-      signal: AbortSignal.timeout(15000),
-    });
-
-    if (writeResp.ok) {
-      console.log('  Redis snapshot: ' + nodes.length + ' nodes, ' + links.length + ' links (' + mb + ' MB) → ' + REDIS_GRAPH_KEY);
-    } else {
-      console.warn('  Redis snapshot write failed: HTTP ' + writeResp.status);
-    }
-  } catch (err) {
-    console.warn('  Redis snapshot error (non-fatal): ' + (err.message || err));
-  }
 
   // Get node/relationship counts
   try {

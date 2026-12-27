@@ -1758,6 +1758,7 @@ export class DataLoaderManager implements AppModule {
         const climateResult = await fetchClimateAnomalies();
         if (!climateResult.ok) {
           dataFreshness.recordError('climate', 'Climate anomalies unavailable (retaining prior climate state)');
+          this.callPanel('climate', 'setUnavailable');
           return;
         }
         const anomalies = climateResult.anomalies;

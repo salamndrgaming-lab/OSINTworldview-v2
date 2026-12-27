@@ -1,4 +1,5 @@
 import { getCorsHeaders } from './_cors.js';
+import { GROQ_FAST_MODEL, GROQ_MODEL } from './_groq.js';
 
 export const config = { runtime: 'edge' };
 
@@ -25,10 +26,12 @@ export default async function handler(req) {
         headers: { Authorization: 'Bearer ' + groqKey },
         signal: AbortSignal.timeout(5000),
       });
+      // Reachable is not enough: a retired model answers 404 on every request.
+      const ids = resp.ok ? ((await resp.json()).data || []).map((m) => m.id) : [];
       providers.push({
         name: 'Groq',
         url: 'api.groq.com',
-        available: resp.ok,
+        available: [GROQ_MODEL, GROQ_FAST_MODEL].every((m) => ids.includes(m)),
       });
     } catch {
       providers.push({ name: 'Groq', url: 'api.groq.com', available: false });

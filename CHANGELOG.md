@@ -23,6 +23,7 @@
 - Simulated flights are gone from the aviation endpoints. With no source they return nothing, marked `unavailable`.
 - A banner appears when the data backend is down.
 - Strategic Risk shows no score without a risk source, and a notice when only some are reporting.
+- The analyst tab's conflict feed loads. It called an address that does not exist.
 - Climate says "unavailable" instead of "no anomalies" when nothing was measured.
 
 ### Fixed: people and link graph content

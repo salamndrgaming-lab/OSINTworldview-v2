@@ -7,20 +7,20 @@ export const config = { runtime: 'edge' };
 
 const UA = 'WorldMonitor/2.6 (+https://osintworldview.vercel.app)';
 
-export function toShips(geojson) {
-  const ships = [];
+/** Rows, not objects: a busy tile holds 10,000 ships. Order is read by src/services/live/feeds.ts. */
+export function toShips(geojson, now = Date.now()) {
+  const rows = [];
   for (const f of geojson?.features ?? []) {
     const [lon, lat] = f.geometry?.coordinates ?? [];
     const p = f.properties ?? {};
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || !p.mmsi || (p.kind && p.kind !== 'vessel')) continue;
-    ships.push({
-      mmsi: String(p.mmsi), name: p.name ?? '', lat, lon,
-      ...(p.type != null && { type: p.type }), ...(p.sog != null && { sog: p.sog }), ...(p.cog != null && { cog: p.cog }),
-      ...(p.heading != null && p.heading < 360 && { heading: p.heading }), ...(p.nav_status != null && { nav: p.nav_status }),
-      ...(p.destination && { dest: p.destination }), ...(p.seen && { seen: Date.parse(p.seen) }),
-    });
+    rows.push([
+      Number(p.mmsi), p.name ?? '', Number(lon.toFixed(4)), Number(lat.toFixed(4)), p.type ?? 0, p.sog ?? null, p.cog ?? null,
+      p.heading != null && p.heading < 360 ? p.heading : null, p.nav_status ?? null, p.destination ?? '',
+      p.seen ? Math.max(0, Math.round((now - Date.parse(p.seen)) / 1000)) : 0,
+    ]);
   }
-  return ships;
+  return rows;
 }
 
 export default async function handler(req) {
@@ -42,7 +42,7 @@ export default async function handler(req) {
     if (!resp.ok) throw Object.assign(new Error(`HTTP ${resp.status}`), { status: resp.status });
     const data = await resp.json();
     return send(200, { ships: toShips(data), truncated: Boolean(data.truncated), attribution: Object.values(data.attribution ?? {}), now: Date.now() },
-      'public, s-maxage=60, stale-while-revalidate=60');
+      'public, s-maxage=110, stale-while-revalidate=60');
   } catch (err) {
     return send(err.status === 429 ? 429 : 502, { error: `Ship source unavailable (${err.message})` }, 'public, s-maxage=30');
   }

@@ -6,6 +6,7 @@ export const config = { runtime: 'edge' };
 
 const KEY = 'conflict:live-events:v1';
 const BASE = 'https://storage.googleapis.com/data.gdeltproject.org/gdeltv2';
+const RULES = 2; // raise when the parsing rules change, so stored events are read again
 const FILES_PER_CALL = 16; // four hours of news; a cold start fills 24 hours over about six calls
 
 async function redis(...command) {
@@ -51,6 +52,7 @@ async function refresh(state) {
   if (!done.length) throw new Error('No GDELT file could be read');
   const events = results.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
   return {
+    rules: RULES,
     files: [...new Set([...done, ...state.files])].sort().reverse().slice(0, 200),
     events: mergeEvents([...state.events, ...events], Date.now()),
     checkedAt: Date.now(),
@@ -65,9 +67,12 @@ export default async function handler(req) {
   if (isDisallowedOrigin(req)) return send(403, { error: 'Origin not allowed' });
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
 
-  let state = { files: [], events: [], checkedAt: 0 };
+  let state = { rules: RULES, files: [], events: [], checkedAt: 0 };
   let problem;
-  try { state = JSON.parse((await redis('GET', KEY)) ?? 'null') ?? state; } catch { /* start fresh */ }
+  try {
+    const stored = JSON.parse((await redis('GET', KEY)) ?? 'null');
+    if (stored?.rules === RULES) state = stored;
+  } catch { /* start fresh */ }
   const filling = state.files.length < 90;
   if (filling || Date.now() - state.checkedAt > 10 * 60_000) {
     try {

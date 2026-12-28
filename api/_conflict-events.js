@@ -33,10 +33,14 @@ const CODES = [
 
 /** Codes worth reading at all. Everything else (talks, aid, protests, police) is ignored. */
 const RELEVANT = /^(15[024]|18[356]|19|20)/;
-const NOISE = /\b(movie|film|trailer|review|game|games|nfl|nba|nhl|mlb|football|soccer|cricket|rugby|basketball|hockey|playoffs?|quarterback|coach|season|recipe|celebrit\w+|box office|netflix|anniversary|history|museum|wwii|world war|holiday|christmas|stocks?|shares|horoscope|police officer|shoplift\w*|fireworks?)\b/;
+const NOISE = /\b(movie|film|trailer|review|game|games|nfl|nba|nhl|mlb|football|soccer|cricket|rugby|basketball|hockey|playoffs?|quarterback|coach|season|recipe|celebrit\w+|box office|netflix|anniversary|history|museum|wwii|world war|holiday|christmas|stocks?|shares|horoscope|police officer|shoplift\w*|fireworks?|cocaine|arrests?|(general|labou?r|workers?|nurses?|teachers?|hunger|lightning|rail|transit) strikes?|opinion|explained|explainer|quiz|podcast)\b/;
+/** GDELT sometimes reads weapon and group names as towns. */
+const NOT_A_PLACE = /^(kinzhal|iskander|kremlin|hezbollah|hizballah|shahed|patriot|himars|hamas|wagner|azov battalion)\b/i;
+/** A code alone counts only if the headline is plainly about armed conflict. */
+const CONFLICT_CONTEXT = /\b(war|wars|kill\w*|dead|attack\w*|strike\w*|fight\w*|troops?|soldiers?|army|military|forces|rebels?|militants?|hezbollah|hamas|houthis?|idf|rsf|m23|al shabaab|boko haram|isis|front ?line|offensive|battle\w*)\b/;
 
 const LABELS = {
-  drone: 'Drone attack', missile: 'Missile or rocket fire', airstrike: 'Airstrike', airdefence: 'Air defence', artillery: 'Shelling',
+  drone: 'Drone attack', missile: 'Missile or rocket fire', airstrike: 'Air or missile strike', airdefence: 'Air defence', artillery: 'Shelling',
   battle: 'Ground fighting', bombing: 'Bombing or explosion', troops: 'Troop movement', armor: 'Armour', naval: 'Naval activity',
   territory: 'Territory taken', atrocity: 'Mass violence', assassination: 'Targeted killing', ceasefire: 'Ceasefire violation', nuclear: 'Chemical or nuclear',
 };
@@ -46,7 +50,7 @@ export function headlineFromUrl(url) {
   let path;
   try { path = decodeURIComponent(new URL(url).pathname); } catch { return ''; }
   const best = path.split('/').map((seg) => seg.replace(/\.\w{2,5}$/, '').split(/[-_+ ]+/)
-    .filter((w) => w && !/^\d{5,}$/.test(w) && !/^(?=.*\d)[a-z0-9]{8,}$/i.test(w)))
+    .filter((w) => w && !/^\d{5,}$/.test(w) && !/^(?=.*\d)(?=.*[a-z])[a-z0-9]{6,}$/i.test(w)))
     .sort((a, b) => b.length - a.length)[0] ?? [];
   if (best.length < 4) return '';
   while (best.length > 4 && /^(\d+|html?|id|n|a|article)$/i.test(best[best.length - 1])) best.pop();
@@ -59,6 +63,24 @@ export function classify(code, headline) {
   const byWord = WORDS.find(([, re]) => re.test(text))?.[0];
   const byCode = CODES.find(([, re]) => re.test(code))?.[0];
   return { type: byWord ?? byCode, byWord: Boolean(byWord) };
+}
+
+/**
+ * How well a place matches its headline. One story often names several places (who attacked, who
+ * commented, what was hit). 5+: the town is named. 2-4: only its country is. 0: neither.
+ */
+export function placeFit(headline, fullName) {
+  const text = ` ${headline.toLowerCase()} `;
+  const parts = fullName.toLowerCase().split(',').map((s) => s.trim());
+  const stem = (name) => name.replace(/[^a-z ]/g, '').replace(/^(al|as|the) /, '').slice(0, 5).trim();
+  const score = (name, base) => {
+    const s = stem(name);
+    if (s.length < 3 || !new RegExp(`\\b${s}`).test(text)) return 0;
+    // "strike near the Lebanese capital", "attacks on Kyiv": the place acted upon.
+    const target = new RegExp(`\\b(in|on|near|at|over|inside|into|towards?|across|hits?|strikes|pounds|rocks?)( \\w+){0,2} ${s}`).test(text);
+    return base + (target ? 2 : 0);
+  };
+  return Math.max(score(parts[0], 5), score(parts[parts.length - 1], 2));
 }
 
 const stamp = (s) => Date.UTC(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8), +(s.slice(8, 10) || 0), +(s.slice(10, 12) || 0));
@@ -76,8 +98,9 @@ export function parseRow(line) {
   if (reported - stamp(c[1]) > 3 * 86400_000) return null; // a new article about an old event
   const headline = headlineFromUrl(c[60]);
   if (NOISE.test(headline.toLowerCase())) return null;
+  if (NOT_A_PLACE.test(c[52])) return null;
   const { type, byWord } = classify(c[26], headline);
-  if (!type) return null;
+  if (!type || (!byWord && (type === 'troops' || !CONFLICT_CONTEXT.test(headline.toLowerCase())))) return null;
   const armed = [c[12], c[13], c[22], c[23]].some((t) => ARMED.has(t));
   const zone = CONFLICT_ZONES.has(c[53]);
   // In a war zone the code is enough. Elsewhere the headline must say so and an armed group be named.
@@ -87,26 +110,38 @@ export function parseRow(line) {
   return {
     id: `g${c[0]}`, type, lat: Number(lat.toFixed(3)), lon: Number(lon.toFixed(3)),
     place: c[52].split(',').map((s) => s.trim()).filter((s, i, a) => s && a.indexOf(s) === i).join(', '),
+    fit: placeFit(headline, c[52]),
     title: headline || `${LABELS[type]} reported near ${c[52].split(',')[0]}`,
     time: reported, reports: Number(c[33]) || 1, links: [{ domain, url: c[60] }],
     ...((c[6] || c[16]) && { actors: [c[6], c[16]].filter(Boolean).map((s) => s[0] + s.slice(1).toLowerCase()).join(' / ') }),
   };
 }
 
+const joinLinks = (a, b) => [...a, ...b.filter((l) => !a.some((x) => x.domain === l.domain))].slice(0, 6);
+
 /** Same kind of event, same place, within six hours: one marker with several sources. */
 export function mergeEvents(events, now, { maxAge = 48 * 3600_000, limit = 800 } = {}) {
+  // Keep one place per story: the best match, then the most reported.
+  const stories = new Map();
+  for (const e of events) {
+    const key = `${e.type}:${e.title}`;
+    const best = stories.get(key);
+    if (!best || e.fit > best.fit || (e.fit === best.fit && e.reports > best.reports)) {
+      stories.set(key, best ? { ...e, links: joinLinks(e.links, best.links) } : e);
+    } else if (best) best.links = joinLinks(best.links, e.links);
+  }
   const groups = new Map();
   const seen = new Set();
-  for (const e of [...events].sort((a, b) => b.time - a.time)) {
+  for (const e of [...stories.values()].sort((a, b) => b.time - a.time)) {
     if (now - e.time > maxAge || seen.has(e.id)) continue;
     seen.add(e.id);
     const key = `${e.type}:${e.lat.toFixed(1)}:${e.lon.toFixed(1)}`;
     const near = groups.get(key)?.find((g) => g.time - e.time < 6 * 3600_000);
     if (!near) { groups.set(key, [...(groups.get(key) ?? []), { ...e, links: [...e.links] }]); continue; }
-    const fresh = e.links.filter((l) => !near.links.some((x) => x.domain === l.domain));
     // Repeats from the same outlet are not extra confirmation.
     near.reports = Math.max(near.reports, e.reports);
-    near.links = [...near.links, ...fresh].slice(0, 6);
+    near.links = joinLinks(near.links, e.links);
+    near.fit = Math.max(near.fit, e.fit);
     if (/ reported near /.test(near.title) && !/ reported near /.test(e.title)) near.title = e.title;
   }
   return [...groups.values()].flat().sort((a, b) => b.time - a.time).slice(0, limit);

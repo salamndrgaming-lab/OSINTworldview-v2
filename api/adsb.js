@@ -22,6 +22,7 @@ async function getJson(url, headers = {}, timeout = 12_000) {
 export function slim(aircraft) {
   const out = [];
   for (const ac of aircraft ?? []) {
+    if (ac?.t === 'GND' || ac?.t === 'TWR' || /^C/.test(ac?.category ?? '')) continue; // airport vehicles and masts
     if (!ac?.hex || !Number.isFinite(ac.lat) || !Number.isFinite(ac.lon)) continue;
     const row = {};
     for (const f of FIELDS) if (ac[f] != null && ac[f] !== '') row[f] = typeof ac[f] === 'string' ? ac[f].trim() : ac[f];

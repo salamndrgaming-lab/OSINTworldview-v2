@@ -7,18 +7,22 @@ const ARMED = new Set(['MIL', 'REB', 'INS', 'SEP', 'UAF', 'SPY']);
 
 // Order matters: the first match wins, so the most specific wording comes first.
 const WORDS = [
-  ['nuclear', /\b(chemical (weapon|attack)|nerve agent|dirty bomb|nuclear (strike|test|weapon))/],
-  ['airdefence', /\b(intercept\w*|shoots? down|shot down|downed|air defen[cs]es?|iron dome|patriot (missile|system|batter)\w*)\b/],
-  ['drone', /\b(drones?|uavs?|shahed|fpv|quadcopters?|droni|drohnen?|drones)\b/],
-  ['missile', /\b(missiles?|ballistic|rockets?|himars|iskander|misiles?|rakete\w*)\b/],
-  ['airstrike', /\b(air ?strikes?|air ?raids?|warplanes?|bombardments?|glide bombs?|bombardeos?|fighter jets?)\b/],
-  ['bombing', /\b(car bomb\w*|suicide bomb\w*|roadside bomb\w*|bomb(ing|ings|s|ed)?|ieds?|explosions?|blasts?|landmines?)\b/],
-  ['artillery', /\b(shell(ing|ed|s)|artillery|mortars?|howitzers?)\b/],
+  ['nuclear', /\b(chemical (weapon|attack)s?|nerve agent|dirty bomb|nuclear (strike|test)s?)\b/],
+  ['airdefence', /\b(intercept\w*|shoots? down|shot down|downed|downs|air defen[cs]es?|iron dome)\b/],
+  ['drone', /\b(drones?|uavs?|shahed|fpv|quadcopters?)\b/],
+  ['missile', /\b(missiles?|ballistic|rockets?|himars|iskander)\b/],
+  ['bombing', /\b(car bomb\w*|suicide bomb\w*|roadside bomb\w*|ieds?|explosions?|blasts?|landmines?|bomb (attack|blast|kills)\w*)\b/],
+  ['airstrike', /\b(air ?strikes?|air ?raids?|warplanes?|bombards?|bombardments?|glide bombs?|bombings?|bombs|fighter jets?)\b/],
+  ['artillery', /\b(shelling|shelled|shells|artillery|mortars?|howitzers?)\b/],
+  ['assassination', /\b(assassinat\w*|(kills?|killed|targets?|targeted|eliminat\w+)( \w+){0,3} (commander|chief|leader|official|general))\b/],
+  ['atrocity', /\b(massacre\w*|behead\w*|mass (grave|killing|execution)s?|ethnic cleansing)\b/],
+  ['ceasefire', /\b(ceasefire|truce)( \w+){0,2} (violat\w+|breach\w*)|\b(violat\w+|breach\w*)( \w+){0,3} (ceasefire|truce)\b/],
+  ['airstrike', /\b(strikes? (on|in|inside|near|kills?|hits?|targets?|destroys?)|strikes|struck)\b/],
   ['naval', /\b(warships?|aircraft carriers?|carrier (strike )?group|frigates?|destroyers?|submarines?|navy|naval|blockade)\b/],
   ['armor', /\b(battle tanks?|tanks|armou?red (vehicles?|column|brigade))\b/],
-  ['territory', /\b(captur(e|es|ed)|seiz(e|es|ed)|recaptur\w+|occup(y|ied|ation)|advances?|retak(e|es|en))\b/],
-  ['troops', /\b(troops?|soldiers? deploy\w*|deploys?|deployment|battalions?|brigades?|reinforcements?|mobili[sz]\w+)\b/],
-  ['battle', /\b(clash(es)?|gun ?battles?|firefights?|fighting|offensive|ambush\w*|raids?|militants?|insurgents?|gunmen)\b/],
+  ['territory', /\b(capture[sd]?|seize[sd]?|recaptur\w+|retak(e|es|en)|retook|overr(a|u)n)\b/],
+  ['troops', /\b(troops?|soldiers|forces|battalions?|brigades?)\b.*\b(deploy\w*|sen(t|ds?)|mass(ing|ed)?|withdr\w+|arriv\w+|reinforc\w+|cross(es|ed)?|enter(s|ed)?|pull(s|ed)? (out|back))\b|\b(deploy(s|ed|ing)?|sends?|mass(es|ing)|withdraws?|reinforc\w+)\b.*\b(troops?|soldiers|forces|battalions?|brigades?)\b/],
+  ['battle', /\b(clash(es)?|gun ?battles?|firefights?|fighting|offensive|ambush\w*|raids?|militants?|insurgents?|gunmen|attacks?)\b/],
 ];
 
 const CODES = [

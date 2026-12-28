@@ -4,6 +4,9 @@ export const config = { runtime: 'edge' };
 
 const REDIS_KEY = 'intelligence:satellites:tle:v1';
 
+/** Stored data from before the compact format: 7 MB of repeated field names. */
+const compactGp = (g) => [g.OBJECT_NAME, g.NORAD_CAT_ID, g.EPOCH, g.MEAN_MOTION, g.ECCENTRICITY, g.INCLINATION, g.RA_OF_ASC_NODE, g.ARG_OF_PERICENTER, g.MEAN_ANOMALY, g.BSTAR, g.MEAN_MOTION_DOT];
+
 let cached = null;
 let cachedAt = 0;
 const CACHE_TTL = 600_000;
@@ -58,11 +61,11 @@ export default async function handler(req) {
       headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache, no-store', ...corsHeaders },
     });
   }
-  return new Response(JSON.stringify(data), {
+  return new Response(JSON.stringify(Array.isArray(data) ? { satellites: data.map(compactGp) } : data), {
     status: 200,
     headers: {
       'Content-Type': 'application/json',
-      'Cache-Control': 's-maxage=3600, stale-while-revalidate=1800, stale-if-error=3600',
+      'Cache-Control': 'public, s-maxage=10800, stale-while-revalidate=3600, stale-if-error=3600',
       ...corsHeaders,
     },
   });

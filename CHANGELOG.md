@@ -1,3 +1,36 @@
+# Changelog: Live map
+
+## December 28, 2026
+
+### New
+
+- **Live aircraft.** Every aircraft in view when zoomed in, military aircraft worldwide when zoomed out. They move between updates and point the way they fly. Shapes differ for airliners, cargo, light aircraft, helicopters, fighters, bombers, tankers, radar aircraft and drones. Emergency codes stand out.
+- **Live ships.** Shapes and colours by type, moving along their course.
+- **Live satellites.** All 17,000 active satellites. Starlink and other large fleets start hidden. Click one to see its next orbit.
+- **Live conflict events.** Refreshed every 15 minutes, with 15 types that each have their own icon: drones, missiles, air strikes, air defence, shelling, ground fighting, bombings, troops, armour, naval, territory, mass violence, targeted killings, ceasefire violations and chemical or nuclear. Click a marker for its headlines and sources.
+- **Live legend** on the map with counts, filters and a time window.
+- Aircraft carriers and warships have their own icons. Positions from the weekly US Navy fleet report are marked as approximate.
+
+### Fixed
+
+- Aircraft never loaded: airplanes.live closed its free service. Now adsb.lol, with OpenSky if configured.
+- Satellites never appeared: the map could not read the format the server sent.
+- Ships: aisstream.io shuts down on December 31, 2026. Replaced with Open Waters AIS, which needs no key.
+- Military aircraft positions saved hours earlier are no longer drawn as current.
+- Wildfires: the script was stopped before it could finish.
+- Travel advisories and service status asked another site's servers.
+- The news panel shows whatever topics loaded instead of needing three.
+- Missile events come from the live conflict feed when the news service refuses requests.
+- People no longer show "0 mentions" when mentions could not be measured.
+- Radiation alerts count sensors, not readings, and say they are unverified.
+- Ticked layers in the layer list are visible.
+
+### Removed
+
+- `src/workers/flight-worker.ts` (replaced by the live overlay).
+
+---
+
 # Changelog: Pilot build
 
 ## December 26, 2026 (includes the Intelligence Integrity Fix below)

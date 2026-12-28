@@ -155,6 +155,11 @@ describe('conflict events', () => {
   it('asks only for the files it lacks, newest first', () => {
     assert.deepEqual(missingFiles('20261228003000', new Set(['20261228001500']), 4), ['20261228003000', '20261228000000', '20261227234500']);
   });
+  it('keeps numbers that are part of the headline', () => {
+    assert.equal(headlineFromUrl('https://x.com/34-killed-in-attack-on-village/'), '34 killed in attack on village');
+    assert.equal(headlineFromUrl('https://x.com/2026-12-27-rebels-attack-town-in-mali'), 'Rebels attack town in mali');
+  });
+  it('skips talk of what might happen', () => { assert.equal(parseRow(row({ url: 'https://x.com/zelensky-warns-of-massive-strike-on-odesa' })), null); });
   it('makes no title it cannot support', () => { assert.equal(headlineFromUrl('https://x.com/news/articles/c99abcd1x'), ''); });
 });
 

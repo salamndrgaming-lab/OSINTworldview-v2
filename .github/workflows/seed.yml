@@ -127,7 +127,8 @@ jobs:
       NEO4J_DATABASE:           ${{ secrets.NEO4J_DATABASE }}
       TELEGRAM_BOT_TOKEN:       ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID:         ${{ secrets.TELEGRAM_CHAT_ID }}
-      AISSTREAM_API_KEY:        ${{ secrets.AISSTREAM_API_KEY }}
+      OPENWATERS_AIS_TOKEN:     ${{ secrets.OPENWATERS_AIS_TOKEN }}
+      SITE_URL:                 ${{ vars.SITE_URL || 'https://osintworldview.vercel.app' }}
       NODE_OPTIONS:             '--dns-result-order=ipv4first'
     steps:
       - uses: actions/checkout@v4

@@ -1,4 +1,4 @@
-# Session handoff: Pilot build (2026-12-26)
+# Session handoff: Live map (2026-12-28)
 
 For any AI agent or developer picking this up. Base commit: `52f59bb` on `main`.
 
@@ -10,9 +10,36 @@ For any AI agent or developer picking this up. Base commit: `52f59bb` on `main`.
 - `api/*.js` may import only `./_*.js` helpers and npm packages. That is why the Groq defaults exist in three copies.
 - No simulated data in intelligence panels.
 
-## State of production when this was written
+## State of production
 
-Checked 2026-12-26: Redis unreachable, Upstash Vector 404, Neo4j error, Groq model 404. **This code does not bring those services back.** See the deploy steps.
+Checked 2026-12-28: pull request 58 is merged and live. Redis works, Groq works, the Seed Data workflow runs. Neo4j and Upstash Vector are gone and optional. Telegram is not set up in GitHub. GitHub runs the 3-hourly schedule only every 6 to 8 hours.
+
+## Live map
+
+`src/components/map/LiveOverlay.ts` is a second deck.gl overlay above the main map, with its own legend and details card. It is separate so that moving icons do not rebuild the other 60 layers in `DeckGLMap.ts`. `DeckGLMap.handleClick` asks it first whether a live icon was hit.
+
+| Data | Endpoint | Source | Refresh |
+|---|---|---|---|
+| Aircraft by area | `api/adsb.js?tile=ROW_COL` | adsb.lol | 30 s, zoom 3.8+ |
+| Aircraft worldwide | `api/adsb.js` | OpenSky if `OPENSKY_CLIENT_ID` and `_SECRET` are set, else adsb.lol military | 60 to 120 s |
+| Ships by area | `api/live-ships.js?tile=ROW_COL` | Open Waters AIS | 2 min, zoom 4+ |
+| Ship overview | `scripts/seed-ais-vessels.mjs` | Open Waters AIS | each seed run |
+| Satellites | `api/satellites.js` | CelesTrak through `seed-orbital.mjs` | positions calculated in the browser |
+| Conflict events | `api/live-conflicts.js` | GDELT 15-minute event files | 10 min |
+
+- **Tiles**: `api/_tiles.js` and `src/services/live/tiles.ts` must hold the same maths. A test checks it. Tiles let visitors share cached answers, which keeps within the sources' limits.
+- **Movement**: positions are carried forward from the last report using speed and course, up to 150 s for aircraft and 15 min for ships.
+- **Conflict events**: `api/_conflict-events.js` holds the rules. **Raise `RULES` in `api/live-conflicts.js` when you change them**, so stored events are read again. The endpoint fills its own 24-hour history over about six requests after a reset. It stores one Redis key, `conflict:live-events:v1`, shared by previews and production.
+- **Icons**: `src/config/live-icons.ts`. Every type the server can send needs an icon there. A test checks it.
+- `live-conflicts.js` and `live-ships.js` are on the exempt list in `tests/edge-functions.test.mjs`, although new data endpoints should normally use protobuf. Reason: thousands of compact rows cached by tile, like `adsb.js`.
+
+### Limits to know
+
+- Conflict events are read from news by software. In a review of 73 real events, roughly one in ten that remained had a doubtful type or place. The map says so.
+- Open Waters gets much of its worldwide coverage from aisstream.io and AISHub, and its own page says both end around January 1, 2027. **Ship coverage may shrink** to mostly Norway, Finland and volunteer receivers.
+- Open Waters is free for personal use only. OpenSky needs a licence for live or commercial products.
+- The 3D globe shows up to 150 notable satellites, but not the live aircraft, ships or conflict events. Phones use the simpler map without them.
+- Not tested on the live site: the carrier report. The seed log prints a "Fleet report" line.
 
 ## What changed
 
@@ -71,11 +98,11 @@ Office holders live in `scripts/shared/tracked-persons.json` and `CONNECTION_TEM
 5. At its default height the link graph is cramped. Enlarge the panel.
 6. The home header overlaps slightly at 1440px wide.
 7. One sidecar test fails on `main` too: it expects the Origin header to be stripped, but the sidecar sets it.
-8. Lint reports 160 errors, the same number as before this work.
+8. Lint reports 157 errors, all in older code.
 
 ash
 npm run typecheck:all
-npm run test:data        # 1283 pass
+npm run test:data        # 1316 pass
 npm run test:sidecar     # 54 of 55 (see known issue 7)
 npx vite build
 ```

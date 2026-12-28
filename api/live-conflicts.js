@@ -6,7 +6,7 @@ export const config = { runtime: 'edge' };
 
 const KEY = 'conflict:live-events:v1';
 const BASE = 'https://storage.googleapis.com/data.gdeltproject.org/gdeltv2';
-const RULES = 2; // raise when the parsing rules change, so stored events are read again
+const RULES = 3; // raise when the parsing rules change, so stored events are read again
 const FILES_PER_CALL = 16; // four hours of news; a cold start fills 24 hours over about six calls
 
 async function redis(...command) {

@@ -33,9 +33,11 @@ const CODES = [
 
 /** Codes worth reading at all. Everything else (talks, aid, protests, police) is ignored. */
 const RELEVANT = /^(15[024]|18[356]|19|20)/;
-const NOISE = /\b(movie|film|trailer|review|game|games|nfl|nba|nhl|mlb|football|soccer|cricket|rugby|basketball|hockey|playoffs?|quarterback|coach|season|recipe|celebrit\w+|box office|netflix|anniversary|history|museum|wwii|world war|holiday|christmas|stocks?|shares|horoscope|police officer|shoplift\w*|fireworks?|cocaine|arrests?|(general|labou?r|workers?|nurses?|teachers?|hunger|lightning|rail|transit) strikes?|opinion|explained|explainer|quiz|podcast)\b/;
+const NOISE = /\b(movie|film|trailer|review|game|games|nfl|nba|nhl|mlb|football|soccer|cricket|rugby|basketball|hockey|playoffs?|quarterback|coach|season|recipe|celebrit\w+|box office|netflix|anniversary|history|museum|wwii|world war|holiday|christmas|stocks?|shares|horoscope|police officer|shoplift\w*|fireworks?|cocaine|arrests?|(general|labou?r|workers?|nurses?|teachers?|hunger|lightning|rail|transit) strikes?|opinion|explained|explainer|quiz|podcast|gallons|diesel|smuggl\w+|drugs?)\b/;
+/** Talk about what might happen, or commentary, is not an event. */
+const NOT_YET = /\b(warns?|warned|warnings?|speculation|fears?|possible|could|may|might|imminent|hints?|hinted|threat|threatens?|vows?|appoints?|perceived|live|why|reveals?|voices? concern|calls? for|urges?|what|how)\b/;
 /** GDELT sometimes reads weapon and group names as towns. */
-const NOT_A_PLACE = /^(kinzhal|iskander|kremlin|hezbollah|hizballah|shahed|patriot|himars|hamas|wagner|azov battalion)\b/i;
+const NOT_A_PLACE = /^(kinzhal|iskander|kremlin|hezbollah|hizballah|shahed|patriot|himars|hamas|wagner|azov battalion)\b|^volyn, tul/i;
 /** A code alone counts only if the headline is plainly about armed conflict. */
 const CONFLICT_CONTEXT = /\b(war|wars|kill\w*|dead|attack\w*|strike\w*|fight\w*|troops?|soldiers?|army|military|forces|rebels?|militants?|hezbollah|hamas|houthis?|idf|rsf|m23|al shabaab|boko haram|isis|front ?line|offensive|battle\w*)\b/;
 
@@ -49,9 +51,12 @@ const LABELS = {
 export function headlineFromUrl(url) {
   let path;
   try { path = decodeURIComponent(new URL(url).pathname); } catch { return ''; }
-  const best = path.split('/').map((seg) => seg.replace(/\.\w{2,5}$/, '').split(/[-_+ ]+/)
+  const best = path.split('/').map((seg) => seg.replace(/\.\w{2,5}$/, '').split(/[-_+. ]+/)
     .filter((w) => w && !/^\d{5,}$/.test(w) && !/^(?=.*\d)(?=.*[a-z])[a-z0-9]{6,}$/i.test(w)))
     .sort((a, b) => b.length - a.length)[0] ?? [];
+  // Leading dates and article numbers are not part of the headline.
+  const lead = /^(?:(19|20)\d\d \d{1,2} \d{1,2} |\d{4,} )+/.exec(`${best.join(' ')} `)?.[0].trim().split(' ').length ?? 0;
+  best.splice(0, lead);
   if (best.length < 4) return '';
   while (best.length > 4 && /^(\d+|html?|id|n|a|article)$/i.test(best[best.length - 1])) best.pop();
   const text = best.join(' ').toLowerCase();
@@ -70,17 +75,20 @@ export function classify(code, headline) {
  * commented, what was hit). 5+: the town is named. 2-4: only its country is. 0: neither.
  */
 export function placeFit(headline, fullName) {
-  const text = ` ${headline.toLowerCase()} `;
+  const full = ` ${headline.toLowerCase()} `;
   const parts = fullName.toLowerCase().split(',').map((s) => s.trim());
   const stem = (name) => name.replace(/[^a-z ]/g, '').replace(/^(al|as|the) /, '').slice(0, 5).trim();
   const score = (name, base) => {
     const s = stem(name);
-    if (s.length < 3 || !new RegExp(`\\b${s}`).test(text)) return 0;
+    if (s.length < 3) return 0;
+    // "Russian drones hit…", "Israel strikes Lebanon": those name the attacker, not the place hit.
+    // Dropping such phrases leaves only mentions of the country as a location. A named town always counts.
+    const text = base > 2 ? full : full
+      .replace(new RegExp(`\\b${s}\\w*(an|li|ni|qi|di|ish|ese)( \\w+){0,2} (strikes?|airstrikes?|attacks?|drones?|missiles?|artillery|raids?|shelling|bombings?)\\b`, 'g'), ' ')
+      .replace(new RegExp(`\\b${s}\\w*( (forces|army|military|says it|says|officials))? (strikes|kills|killed|pounds|hits|bombs|targets|targeted|attacks|launch\\w*|fires|steps up|signals|announces|carri\\w+|accuses)\\b`, 'g'), ' ');
+    if (!new RegExp(`\\b${s}`).test(text)) return 0;
     // "strike near the Lebanese capital", "attacks on Kyiv": the place acted upon.
     const target = new RegExp(`\\b(in|on|near|at|over|inside|into|towards?|across|hits?|strikes|pounds|rocks?)( \\w+){0,2} ${s}`).test(text);
-    // "Israel strikes Lebanon": Israel acted, it was not hit there.
-    const actor = new RegExp(`^ (the )?${s}\\w*( \\w+){0,3} (strikes?|kills?|hits?|says|targets?|launch\\w*|fires?|steps|attacks?|announces|carr\\w+|warns|drones?|missiles?|forces|military|army)\\b`).test(text);
-    if (actor && !target && base === 2) return 0;
     return base + (target ? 2 : 0);
   };
   return Math.max(score(parts[0], 5), score(parts[parts.length - 1], 2));
@@ -100,7 +108,7 @@ export function parseRow(line) {
   const reported = stamp(c[59]);
   if (reported - stamp(c[1]) > 3 * 86400_000) return null; // a new article about an old event
   const headline = headlineFromUrl(c[60]);
-  if (NOISE.test(headline.toLowerCase())) return null;
+  if (NOISE.test(headline.toLowerCase()) || NOT_YET.test(headline.toLowerCase())) return null;
   if (NOT_A_PLACE.test(c[52])) return null;
   const { type, byWord } = classify(c[26], headline);
   if (!type || (!byWord && (type === 'troops' || !CONFLICT_CONTEXT.test(headline.toLowerCase())))) return null;

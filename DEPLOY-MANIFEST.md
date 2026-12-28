@@ -1,133 +1,78 @@
-# Deploy manifest: Pilot build
-
-This zip replaces `World-Monitor-Integrity-Fix.zip`. It contains everything from it.
+# Deploy manifest: Live map
 
 ## Install
 
-1. Extract into `C:\Users\salam\Downloads\OSINTworldview-v2` and replace files when asked. Your copy should match `main` at `52f59bb`.
-2. Open a terminal in that folder and run `npm install`. You need Node 20 or newer.
+**Easiest:** merge the pull request for the `live-map` branch on GitHub. Vercel then updates the live site.
 
-## Part 1: run the pilot on your computer
+**From the zip instead:** extract it over `C:\Users\salam\Downloads\OSINTworldview-v2` (matching `main` at `c2868e4`), delete the files listed under Removed, then commit and push.
 
-```
-npm run pilot
-```
+No new keys are needed.
 
-Open http://localhost:3000. Panels fill in over the first few minutes. The news crawl can take up to 28 minutes. Press Ctrl+C to stop.
+## After it is live
 
-- `npm run pilot -- --no-seed` starts with the data from last time.
-- `npm run pilot -- --reset` starts empty.
-- For AI features, put a new `GROQ_API_KEY` in `.env.local`.
-
-## Part 2: launch it online
-
-1. **Rotate every key in `.env.local`. It is public.** Update Vercel and GitHub Secrets.
-2. In Upstash, restore or recreate the Redis database. Vector and Neo4j are optional.
-3. Run `npm run pilot:check` with the new keys in `.env.local`. Fix any FAIL line.
-4. Run `git rm --cached .env.local`, then commit and push to `main`.
-5. GitHub > Actions > **Seed Data**: click **Enable workflow** if shown, then **Run workflow**.
-6. Run `npm run pilot:smoke -- https://osintworldview.vercel.app`.
-
-Notes:
-
-- The Telegram bot ignores messages until the Seed Data workflow has registered its new secret. Step 5 does this.
-- To register Discord commands, call `/api/discord-webhook?register=true` with the header `Authorization: Bearer <DISCORD_BOT_TOKEN>`.
-- Surge signals start after about a day of runs.
+1. Open the site and press Ctrl+F5.
+2. In the map's layer list, tick **Live Aircraft**, **Ship Traffic**, **Orbital Surveillance**, **Live Conflict Events** and **Military Activity**. Browsers that used the site before keep their old layer choices.
+3. Zoom in to load every aircraft and ship in view.
+4. On GitHub, run **Seed Data** once so the ship overview and the fixed feeds fill in.
 
 ## Optional settings
 
-| Name | Where | Default |
+| Name | Where | What it does |
 |---|---|---|
-| `AI_DAILY_LIMIT` | Vercel | 30 visitor AI calls a day |
-| `AI_MIN_HOURS` | GitHub Actions variable | 11 hours between AI runs |
-| `GROQ_MODEL`, `GROQ_FAST_MODEL` | Vercel, GitHub | `openai/gpt-oss-120b`, `openai/gpt-oss-20b` |
+| `OPENSKY_CLIENT_ID`, `OPENSKY_CLIENT_SECRET` | Vercel | Every aircraft worldwide when zoomed out. Needs a licence for commercial or live products. |
+| `OPENWATERS_AIS_TOKEN` | Vercel, GitHub | More ship requests per minute. Free for personal use. |
+| `ADSBLOL_API_KEY` | Vercel | Higher aircraft limits. |
+| `SITE_URL` | GitHub Actions variable | Only if the site moves to another address. |
+
+`AISSTREAM_API_KEY` is no longer used and can be deleted.
 
 ## Files
 
-Paths match the repo. Nothing is deleted.
-
 ### New
 
-- `DEPLOY-MANIFEST.md`
-- `SESSION-HANDOFF-2026-12-26.md`
-- `api/_ai-guard.js`
-- `api/_groq.js`
-- `scripts/ai-budget-gate.mjs`
-- `scripts/lib/alert-rules.mjs`
-- `scripts/lib/cross-source-signals.mjs`
-- `scripts/lib/entity-graph.mjs`
-- `scripts/lib/groq-models.mjs`
-- `scripts/lib/seed-outcome.mjs`
-- `scripts/lib/signal-baseline.mjs`
-- `scripts/lib/theaters.mjs`
-- `scripts/pilot-preflight.mjs`
-- `scripts/pilot-smoke.mjs`
-- `scripts/pilot.mjs`
-- `scripts/pilot/api-plugin.mjs`
-- `scripts/pilot/local-store.mjs`
-- `scripts/register-telegram-webhook.mjs`
-- `scripts/seed-outcome.mjs`
-- `server/_shared/groq.ts`
-- `src/app/backend-status.ts`
-- `src/utils/graph-merge.ts`
-- `tests/cross-source-signals.test.mjs`
-- `tests/graph-merge.test.mts`
-- `tests/groq-models.test.mjs`
-- `tests/pilot.test.mjs`
+- `api/_conflict-events.js`
+- `api/_tiles.js`
+- `api/live-conflicts.js`
+- `api/live-ships.js`
+- `src/components/map/LiveOverlay.ts`
+- `src/config/live-icons.ts`
+- `src/services/live/classify.ts`
+- `src/services/live/feeds.ts`
+- `src/services/live/tiles.ts`
+- `src/styles/live-map.css`
+- `tests/live-map.test.mts`
 
 ### Replaced
 
 - `.env.example`
 - `.github/workflows/seed.yml`
-- `.gitignore`
 - `CHANGELOG.md`
-- `api/_api-key.js`
-- `api/_cors.js`
-- `api/discord-webhook.js`
-- `api/graph-analyze.js`
-- `api/health.js`
-- `api/insights.ts`
-- `api/intelligence/hypotheses.js`
-- `api/llm-health.js`
-- `api/sitrep.js`
-- `api/telegram-webhook.js`
-- `package-lock.json`
-- `package.json`
-- `scripts/_seed-utils.mjs`
-- `scripts/agent-sitrep.mjs`
-- `scripts/ais-relay.cjs`
+- `DEPLOY-MANIFEST.md`
+- `SESSION-HANDOFF-2026-12-28.md`
+- `api/adsb.js`
+- `api/satellites.js`
+- `scripts/lib/alert-rules.mjs`
+- `scripts/pilot-preflight.mjs`
 - `scripts/run-seeds.sh`
-- `scripts/seed-agent-council.mjs`
-- `scripts/seed-alerts.mjs`
-- `scripts/seed-climate-anomalies.mjs`
-- `scripts/seed-cross-source-signals.mjs`
-- `scripts/seed-entity-graph.mjs`
-- `scripts/seed-gdelt-raw.mjs`
-- `scripts/seed-hypothesis-generator.mjs`
-- `scripts/seed-insights-from-cache.mjs`
-- `scripts/seed-insights.mjs`
+- `scripts/seed-ais-vessels.mjs`
+- `scripts/seed-gdelt-intel.mjs`
+- `scripts/seed-missile-events.mjs`
+- `scripts/seed-orbital.mjs`
 - `scripts/seed-persons-of-interest.mjs`
-- `scripts/seed-poi-discovery.mjs`
-- `scripts/shared/tracked-persons.json`
-- `server/_shared/cache-keys.ts`
-- `server/_shared/llm.ts`
-- `server/cors.ts`
-- `server/osintview/aviation/v1/get-airport-ops-summary.ts`
-- `server/osintview/aviation/v1/list-airport-flights.ts`
-- `server/osintview/aviation/v1/track-aircraft.ts`
-- `server/osintview/intelligence/v1/_batch-classify.ts`
-- `server/osintview/intelligence/v1/_shared.ts`
-- `server/osintview/intelligence/v1/classify-event.ts`
-- `server/osintview/intelligence/v1/deduct-situation.ts`
-- `server/osintview/intelligence/v1/get-country-intel-brief.ts`
-- `server/osintview/news/v1/_shared.ts`
-- `server/osintview/news/v1/summarize-article.ts`
-- `src/App.ts`
+- `scripts/seed-security-advisories.mjs`
+- `scripts/seed-service-statuses.mjs`
 - `src/app/data-loader.ts`
-- `src/components/ClimateAnomalyPanel.ts`
-- `src/components/CrossSourceSignalsPanel.ts`
-- `src/components/HypothesisGeneratorPanel.ts`
-- `src/components/IntelGraphPanel.ts`
-- `src/components/StrategicRiskPanel.ts`
-- `src/services/climate/index.ts`
-- `tests/bootstrap.test.mjs`
+- `src/components/DeckGLMap.ts`
+- `src/components/MapContainer.ts`
+- `src/components/POIPanel.ts`
+- `src/config/map-layer-definitions.ts`
+- `src/config/panels.ts`
+- `src/config/variants/full.ts`
+- `src/locales/en.json`
+- `src/main.ts`
+- `src/services/satellites.ts`
+- `tests/edge-functions.test.mjs`
+
+### Removed
+
+- `src/workers/flight-worker.ts`

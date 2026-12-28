@@ -109,7 +109,7 @@ export const LIVE_ICON_ATLAS: string = (() => {
 
 /** One icon as inline markup for legends and cards. */
 export function iconSvg(name: string, color = '#ffffff', size = 16): string {
-  const art = name.startsWith('event-') ? ART[name] : ART[name]?.replaceAll('#fff', color);
+  const art = name.startsWith('event-') ? ART[name] : ART[name]?.replace(/#fff/g, color);
   return `<svg width="${size}" height="${size}" viewBox="0 0 32 32" aria-hidden="true">${art ?? ''}</svg>`;
 }
 

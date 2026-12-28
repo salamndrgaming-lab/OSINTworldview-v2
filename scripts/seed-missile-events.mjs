@@ -111,9 +111,30 @@ function deduplicateEvents(events) {
   return Array.from(unique.values());
 }
 
+/** Strikes from the live map's feed: located by GDELT, refreshed every 15 minutes, no news API needed. */
+async function fromLiveMap() {
+  const site = (process.env.SITE_URL || 'https://osintworldview.vercel.app').replace(/\/$/, '');
+  try {
+    const resp = await fetch(`${site}/api/live-conflicts`, { signal: AbortSignal.timeout(30_000) });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const { events = [] } = await resp.json();
+    const strikes = { drone: 'drone', missile: 'missile', airstrike: 'airstrike', artillery: 'missile', bombing: 'airstrike' };
+    const found = events.filter((e) => strikes[e.type] && Date.now() - e.time < 24 * 3600_000).map((e) => ({
+      id: `live-${e.id}`, title: e.title, eventType: strikes[e.type], severity: classifySeverity(e.title),
+      latitude: e.lat, longitude: e.lon, locationName: e.place, timestamp: e.time,
+      sources: e.links.map((l) => l.domain), sourceUrl: e.links[0]?.url, dataSource: 'GDELT',
+    }));
+    console.log(`  live map: ${found.length} strikes`);
+    return found;
+  } catch (err) {
+    console.warn(`  live map feed: ${err.message}`);
+    return [];
+  }
+}
+
 async function fetchMissileEvents() {
-  const cached = await getGdeltMissileArticles();
-  const allEvents = [];
+  const cached = (await getGdeltMissileArticles().catch(() => null)) ?? { missile: [], drone: [], airstrike: [] };
+  const allEvents = await fromLiveMap();
 
   const queries = [
     { id: 'missile',   articles: cached.missile   },

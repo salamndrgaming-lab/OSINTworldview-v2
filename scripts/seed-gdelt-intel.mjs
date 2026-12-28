@@ -78,9 +78,8 @@ async function buildIntelData() {
 function validate(data) {
   if (!Array.isArray(data?.topics) || data.topics.length === 0) return false;
   const populated = data.topics.filter(t => Array.isArray(t.articles) && t.articles.length > 0);
-  // At least 3 of 6 topics must have articles; per-topic snapshot merge above
-  // handles individual missing topics so the bar is achievable.
-  return populated.length >= 3;
+  // One topic with news beats an empty panel. The merge above keeps earlier articles for the rest.
+  return populated.length >= 1;
 }
 
 // Strip private/internal fields before writing to canonical Redis key.

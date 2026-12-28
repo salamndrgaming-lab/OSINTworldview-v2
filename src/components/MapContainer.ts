@@ -138,7 +138,6 @@ export class MapContainer {
   private cachedImageryScenes: ImageryScene[] | null = null;
   private cachedWebcams: Array<WebcamEntry | WebcamCluster> | null = null;
   private cachedPOIMarkers: Array<{ name: string; role: string; location: string; riskLevel: string; lat: number; lng: number; riskColor: [number, number, number, number]; confidence: number; activityScore: number; summary: string; region: string }> | null = null;
-  private cachedMissileEvents: Array<{ id: string; title: string; eventType: string; severity: string; latitude: number; longitude: number; locationName: string; timestamp: number; sources: string[]; dataSource: string }> | null = null;
   private cachedConflictForecasts: Array<{ countryCode: string; countryName: string; predictedLogFatalities: number; estimatedFatalities: number; probability: number | null; lat: number; lon: number }> | null = null;
   private cachedDiseaseOutbreaks: Array<{ id: string; title: string; diseaseType: string; severity: string; country: string; latitude: number; longitude: number; timestamp: number; sourceUrl: string; dataSource: string }> | null = null;
   private cachedRadiationReadings: Array<{ id: string | number; latitude: number; longitude: number; cpm: number; usvh: number; isAnomaly: boolean; capturedAt: string | null }> | null = null;
@@ -313,9 +312,6 @@ export class MapContainer {
     if (this.cachedPOIMarkers && this.useDeckGL) {
       this.deckGLMap?.setPOIMarkers(this.cachedPOIMarkers);
     }
-    if (this.cachedMissileEvents && this.useDeckGL) {
-      this.deckGLMap?.setMissileEvents(this.cachedMissileEvents);
-    }
     if (this.cachedConflictForecasts && this.useDeckGL) {
       this.deckGLMap?.setConflictForecasts(this.cachedConflictForecasts);
     }
@@ -446,11 +442,6 @@ export class MapContainer {
     if (this.useDeckGL) { this.deckGLMap?.setPOIMarkers(markers); }
   }
 
-  public setMissileEvents(events: Array<{ id: string; title: string; eventType: string; severity: string; latitude: number; longitude: number; locationName: string; timestamp: number; sources: string[]; dataSource: string }>): void {
-    this.cachedMissileEvents = events;
-    if (this.useDeckGL) { this.deckGLMap?.setMissileEvents(events); }
-  }
-
   public setConflictForecasts(forecasts: Array<{ countryCode: string; countryName: string; predictedLogFatalities: number; estimatedFatalities: number; probability: number | null; lat: number; lon: number }>): void {
     this.cachedConflictForecasts = forecasts;
     if (this.useDeckGL) { this.deckGLMap?.setConflictForecasts(forecasts); }
@@ -538,11 +529,7 @@ export class MapContainer {
 
   public setAircraftPositions(positions: PositionSample[]): void {
     this.cachedAircraftPositions = positions;
-    if (this.useDeckGL) {
-      this.deckGLMap?.setAircraftPositions(positions);
-    } else {
-      this.svgMap?.setAircraftPositions(positions);
-    }
+    if (!this.useDeckGL) this.svgMap?.setAircraftPositions(positions); // the flat map loads its own
   }
 
   public setMilitaryFlights(flights: MilitaryFlight[], clusters: MilitaryFlightCluster[] = []): void {

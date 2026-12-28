@@ -2307,14 +2307,14 @@ export class DataLoaderManager implements AppModule {
         events = data?.events || [];
       }
 
-      this.ctx.map?.setMissileEvents(events);
-      this.ctx.map?.setLayerReady('missileStrikes', events.length > 0);
+      // The map draws live conflict events itself (LiveOverlay); this feeds the tracker panel.
+      this.ctx.map?.setLayerReady('missileStrikes', true);
       // Also hydrate the panel directly
       this.callPanel('missile-tracker', 'setData', { events });
       console.log(`[MissileStrikes] Loaded ${events.length} events`);
     } catch (err) {
       console.warn('[MissileStrikes] Failed to load:', err);
-      this.ctx.map?.setLayerReady('missileStrikes', false);
+      this.ctx.map?.setLayerReady('missileStrikes', true);
     }
   }
 

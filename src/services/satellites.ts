@@ -12,17 +12,13 @@
 //   (useful for identifying imaging windows after events)
 
 import { toApiUrl } from '@/services/runtime';
-import { twoline2satrec, propagate, eciToGeodetic, gstime, degreesLong, degreesLat } from 'satellite.js';
+import { json2satrec, propagate, eciToGeodetic, gstime, degreesLong, degreesLat } from 'satellite.js';
 import type { SatRec } from 'satellite.js';
+import { classifySatellite } from '@/services/live/classify';
 
-export interface SatelliteTLE {
-  noradId: string;
-  name: string;
-  line1: string;
-  line2: string;
-  type: string;
-  country: string;
-}
+/** One satellite's orbit. Field order is written by scripts/seed-orbital.mjs. */
+export type SatelliteElements = [name: string, noradId: number, epoch: string, meanMotion: number, eccentricity: number, inclination: number,
+  raan: number, argPericenter: number, meanAnomaly: number, bstar: number, meanMotionDot: number];
 
 export interface SatellitePosition {
   noradId: string;
@@ -42,7 +38,7 @@ export interface SatRecEntry {
   meta: { noradId: string; name: string; type: string; country: string };
 }
 
-let cachedData: SatelliteTLE[] | null = null;
+let cachedData: SatelliteElements[] | null = null;
 let cachedAt = 0;
 const CACHE_TTL = 10 * 60 * 1000;
 
@@ -51,7 +47,7 @@ let cooldownUntil = 0;
 const MAX_FAILURES = 3;
 const COOLDOWN_MS = 10 * 60 * 1000;
 
-export async function fetchSatelliteTLEs(): Promise<SatelliteTLE[] | null> {
+export async function fetchSatelliteTLEs(): Promise<SatelliteElements[] | null> {
   const now = Date.now();
   if (now < cooldownUntil) return cachedData;
   if (cachedData && now - cachedAt < CACHE_TTL) return cachedData;
@@ -63,7 +59,7 @@ export async function fetchSatelliteTLEs(): Promise<SatelliteTLE[] | null> {
     if (!resp.ok) return cachedData;
 
     const raw = await resp.json();
-    const satellites = (raw.satellites ?? []) as SatelliteTLE[];
+    const satellites = (raw.satellites ?? []) as SatelliteElements[];
     cachedData = satellites;
     cachedAt = now;
     failures = 0;
@@ -77,18 +73,25 @@ export async function fetchSatelliteTLEs(): Promise<SatelliteTLE[] | null> {
   }
 }
 
-export function initSatRecs(tles: SatelliteTLE[]): SatRecEntry[] {
-  const entries: SatRecEntry[] = [];
-  for (const tle of tles) {
-    try {
-      const satrec = twoline2satrec(tle.line1, tle.line2);
-      entries.push({
-        satrec,
-        meta: { noradId: tle.noradId, name: tle.name, type: tle.type, country: tle.country },
-      });
-    } catch { /* skip malformed */ }
-  }
-  return entries;
+export function toSatRec(e: SatelliteElements): SatRec {
+  return json2satrec({
+    OBJECT_NAME: e[0], OBJECT_ID: '', NORAD_CAT_ID: e[1], EPOCH: e[2], MEAN_MOTION: e[3], ECCENTRICITY: e[4], INCLINATION: e[5],
+    RA_OF_ASC_NODE: e[6], ARG_OF_PERICENTER: e[7], MEAN_ANOMALY: e[8], BSTAR: e[9], MEAN_MOTION_DOT: e[10], MEAN_MOTION_DDOT: 0,
+    EPHEMERIS_TYPE: 0, CLASSIFICATION_TYPE: 'U', ELEMENT_SET_NO: 999, REV_AT_EPOCH: 0,
+  });
+}
+
+/** The 3D globe draws each satellite as a page element, so it gets only the notable ones. */
+const GLOBE_LIMIT = 150;
+
+export function initSatRecs(elements: SatelliteElements[]): SatRecEntry[] {
+  const rank = ['station', 'recon', 'weather', 'nav'];
+  return elements
+    .map((e) => ({ e, type: classifySatellite(e[0]) }))
+    .filter((x) => rank.includes(x.type))
+    .sort((a, b) => rank.indexOf(a.type) - rank.indexOf(b.type))
+    .slice(0, GLOBE_LIMIT)
+    .map(({ e, type }) => ({ satrec: toSatRec(e), meta: { noradId: String(e[1]), name: e[0], type, country: '' } }));
 }
 
 export function propagatePositions(satRecs: SatRecEntry[], date?: Date): SatellitePosition[] {

@@ -12,7 +12,8 @@ import { loadEnvFile, CHROME_UA, getRedisCredentials, logSeedResult } from './_s
 
 loadEnvFile(import.meta.url);
 
-const RPC_URL = 'https://osintview.app/api/infrastructure/v1/list-service-statuses';
+const SITE = (process.env.SITE_URL || 'https://osintworldview.vercel.app').replace(/\/$/, '');
+const RPC_URL = `${SITE}/api/infrastructure/v1/list-service-statuses`;
 const CANONICAL_KEY = 'infra:service-statuses:v1';
 
 async function warmPing() {
@@ -26,7 +27,7 @@ async function warmPing() {
     headers: {
       'Content-Type': 'application/json',
       'User-Agent': CHROME_UA,
-      Origin: 'https://osintview.app',
+      Origin: SITE,
     },
     body: '{}',
     signal: AbortSignal.timeout(60_000),
@@ -56,7 +57,17 @@ async function warmPing() {
   console.log(`\n=== Done (${Math.round(durationMs)}ms) ===`);
 }
 
-warmPing().then(() => {
+/** The carrier positions on the map come from this report. Loading it here also shows in the log if it breaks. */
+async function warmFleetReport() {
+  try {
+    const resp = await fetch(`${SITE}/api/military/v1/get-usni-fleet-report`, { headers: { Origin: SITE, 'User-Agent': CHROME_UA }, signal: AbortSignal.timeout(30_000) });
+    const body = await resp.json();
+    const carriers = (body.report?.vessels ?? []).filter((v) => v.vesselType === 'carrier').length;
+    console.log(`  Fleet report: ${resp.ok && body.report ? `${body.report.vessels.length} ships, ${carriers} carriers, ${body.report.articleDate}` : `unavailable (HTTP ${resp.status} ${body.error ?? ''})`}`);
+  } catch (err) { console.warn(`  Fleet report: ${err.message}`); }
+}
+
+warmFleetReport().then(warmPing).then(() => {
   process.exit(0);
 }).catch((err) => {
   console.error('FATAL:', err.message || err);

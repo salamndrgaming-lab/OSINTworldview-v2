@@ -281,7 +281,7 @@ export class POIPanel extends Panel {
         <div class="poi-badges"><span class="poi-risk" style="color:${rc};background:${rc}18;border:1px solid ${rc}40">${RISK_ICONS[p.riskLevel] || '●'} ${p.riskLevel}</span><span class="poi-sent" style="color:${sc}">${SENTIMENT_ICONS[p.sentiment] || '●'}</span></div>
       </div>
       <div class="poi-metrics">
-        <div><div class="poi-ml">Mentions</div><div class="poi-mv">${p.mentionCount.toLocaleString()}</div></div>
+        <div><div class="poi-ml">Mentions</div><div class="poi-mv">${p.mentionCount > 0 ? p.mentionCount.toLocaleString() : 'n/a'}</div></div>
         <div><div class="poi-ml">Activity</div>${gauge(p.activityScore)}</div>
         <div><div class="poi-ml">Tone</div><div class="poi-mv" style="color:${sc};font-size:11px">${toneToLabel(p.averageTone)}</div></div>
       </div>
@@ -344,7 +344,7 @@ export class POIPanel extends Panel {
         <div class="poi-dsec"><div class="poi-dsec-t">Key Metrics</div>
           <div class="poi-dmg">
             <div class="poi-dm"><div class="poi-dm-l">Risk</div><div class="poi-dm-v" style="color:${rc}">${p.riskLevel.toUpperCase()}</div></div>
-            <div class="poi-dm"><div class="poi-dm-l">Mentions</div><div class="poi-dm-v">${p.mentionCount.toLocaleString()}</div></div>
+            <div class="poi-dm"><div class="poi-dm-l">Mentions</div><div class="poi-dm-v">${p.mentionCount > 0 ? p.mentionCount.toLocaleString() : 'n/a'}</div></div>
             <div class="poi-dm"><div class="poi-dm-l">Activity</div><div class="poi-dm-v">${p.activityScore}</div></div>
             <div class="poi-dm"><div class="poi-dm-l">Avg Tone</div><div class="poi-dm-v" style="color:${sc}">${p.averageTone.toFixed(2)}</div></div>
             <div class="poi-dm"><div class="poi-dm-l">Location</div><div class="poi-dm-v" style="font-size:11px">${esc(p.lastKnownLocation)}</div></div>

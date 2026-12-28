@@ -78,6 +78,9 @@ export function placeFit(headline, fullName) {
     if (s.length < 3 || !new RegExp(`\\b${s}`).test(text)) return 0;
     // "strike near the Lebanese capital", "attacks on Kyiv": the place acted upon.
     const target = new RegExp(`\\b(in|on|near|at|over|inside|into|towards?|across|hits?|strikes|pounds|rocks?)( \\w+){0,2} ${s}`).test(text);
+    // "Israel strikes Lebanon": Israel acted, it was not hit there.
+    const actor = new RegExp(`^ (the )?${s}\\w*( \\w+){0,3} (strikes?|kills?|hits?|says|targets?|launch\\w*|fires?|steps|attacks?|announces|carr\\w+|warns|drones?|missiles?|forces|military|army)\\b`).test(text);
+    if (actor && !target && base === 2) return 0;
     return base + (target ? 2 : 0);
   };
   return Math.max(score(parts[0], 5), score(parts[parts.length - 1], 2));
@@ -105,12 +108,14 @@ export function parseRow(line) {
   const zone = CONFLICT_ZONES.has(c[53]);
   // In a war zone the code is enough. Elsewhere the headline must say so and an armed group be named.
   if (zone ? !(byWord || armed) : !(byWord && armed)) return null;
+  const fit = headline ? placeFit(headline, c[52]) : 1;
+  if (fit === 0) return null; // the headline is about somewhere else
   let domain = '';
   try { domain = new URL(c[60]).hostname.replace(/^www\./, ''); } catch { return null; }
   return {
     id: `g${c[0]}`, type, lat: Number(lat.toFixed(3)), lon: Number(lon.toFixed(3)),
     place: c[52].split(',').map((s) => s.trim()).filter((s, i, a) => s && a.indexOf(s) === i).join(', '),
-    fit: placeFit(headline, c[52]),
+    fit,
     title: headline || `${LABELS[type]} reported near ${c[52].split(',')[0]}`,
     time: reported, reports: Number(c[33]) || 1, links: [{ domain, url: c[60] }],
     ...((c[6] || c[16]) && { actors: [c[6], c[16]].filter(Boolean).map((s) => s[0] + s.slice(1).toLowerCase()).join(' / ') }),

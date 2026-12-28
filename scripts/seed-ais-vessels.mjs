@@ -1,49 +1,29 @@
 #!/usr/bin/env node
 /**
- * seed-ais-vessels.mjs — Snapshot AIS vessel positions from aisstream.io
+ * seed-ais-vessels.mjs: worldwide overview of ship positions.
  *
- * Connects to the free aisstream.io WebSocket API, collects vessel position
- * reports for ~90 seconds across major global shipping lanes, deduplicates
- * by MMSI, and writes a snapshot to Redis.
+ * Asks Open Waters AIS (https://openwaters.io/ais/) for the main shipping areas. No key needed.
+ * aisstream.io, used before, shuts down on 2026-12-31.
+ * The live map loads ships by area through /api/live-ships; this is what it shows when zoomed out.
  *
- * The frontend reads this via /api/ais-snapshot which the maritime service
- * polls. This gives baseline vessel positions even without the relay running.
- *
- * Requires: AISSTREAM_API_KEY in environment (free at aisstream.io)
- * Writes:   ais:vessel-snapshot:v1 (3h TTL, matches cron interval)
- *
- * Usage:
- *   node scripts/seed-ais-vessels.mjs
+ * Writes: ais:vessel-snapshot:v1 and ais:snapshot:latest
  */
 
-import { loadEnvFile, getRedisCredentials, writeExtraKey, withRetry } from './_seed-utils.mjs';
-import { WebSocket } from 'ws';
+import { loadEnvFile, writeExtraKey, withRetry } from './_seed-utils.mjs';
 
 loadEnvFile(import.meta.url);
 
 const CANONICAL_KEY = 'ais:vessel-snapshot:v1';
-const TTL           = 10800; // 3h — matches cron interval
-const COLLECT_MS    = 90_000; // 90 seconds of collection
-const MAX_VESSELS   = 2000;  // cap to keep Redis payload reasonable
+const TTL = 10800;
+const PER_AREA = 220;          // keeps one busy port from filling the map
+const PAUSE_MS = 3_500;        // 20 area requests a minute are allowed without an account
 
-const AISSTREAM_URL = 'wss://stream.aisstream.io/v0/stream';
-
-// Major shipping lane bounding boxes [SW corner, NE corner]
-// Coverage: Malacca, Suez approaches, Hormuz, English Channel, 
-// Mediterranean, South China Sea, East China Sea, Gulf of Aden,
-// US East Coast, US West Coast, North Sea
-const BOUNDING_BOXES = [
-  [[-10, 95], [10, 115]],     // Malacca Strait + Singapore
-  [[25, 30], [35, 45]],       // Suez + Red Sea north
-  [[10, 40], [16, 50]],       // Gulf of Aden / Bab el-Mandeb
-  [[24, 48], [28, 58]],       // Persian Gulf / Hormuz
-  [[30, -10], [55, 15]],      // Western Europe / English Channel / North Sea
-  [[30, 0], [45, 35]],        // Mediterranean
-  [[0, 100], [25, 125]],      // South China Sea
-  [[25, 120], [40, 145]],     // East China Sea / Japan
-  [[25, -85], [45, -65]],     // US East Coast
-  [[30, -125], [50, -115]],   // US West Coast
-  [[-40, -10], [-25, 25]],    // South Africa / Cape route
+// [south, west, north, east], each at most 100 square degrees.
+const AREAS = [
+  [0, 98, 8, 106], [-8, 105, 0, 117], [24, 48, 30, 58], [10, 40, 16, 52], [16, 34, 24, 42], [28, 30, 34, 36],
+  [34, 22, 42, 30], [34, 10, 42, 18], [35, -8, 43, 2], [49, -6, 56, 6], [54, 6, 60, 18], [57, 18, 66, 28],
+  [40, 27, 47, 38], [10, 106, 20, 115], [20, 112, 28, 122], [28, 118, 38, 126], [32, 129, 40, 141], [4, 77, 14, 87],
+  [36, -78, 44, -68], [24, -84, 32, -74], [26, -97, 32, -86], [32, -124, 40, -116], [7, -82, 12, -74], [-36, 14, -28, 24],
 ];
 
 // Ship type codes → human-readable categories
@@ -79,156 +59,46 @@ function getNavStatus(code) {
   return statuses[code] || 'Unknown';
 }
 
-async function collectVesselPositions() {
-  const apiKey = process.env.AISSTREAM_API_KEY;
-  if (!apiKey) {
-    console.error('  AISSTREAM_API_KEY not set — get a free key at https://aisstream.io/authenticate');
-    console.error('  Add it to GitHub repo secrets as AISSTREAM_API_KEY');
-    return null;
-  }
-
-  console.log('  Connecting to aisstream.io...');
-  console.log('  Bounding boxes: ' + BOUNDING_BOXES.length + ' regions');
-  console.log('  Collection window: ' + (COLLECT_MS / 1000) + 's');
-
-  const vessels = new Map(); // MMSI → vessel data
-  let messageCount = 0;
-  let connected = false;
-
-  return new Promise((resolve) => {
-    const timeout = setTimeout(() => {
-      console.log('  Collection complete: ' + messageCount + ' messages, ' + vessels.size + ' unique vessels');
-      if (ws.readyState === WebSocket.OPEN) ws.close();
-      resolve(vessels.size > 0 ? Array.from(vessels.values()) : null);
-    }, COLLECT_MS);
-
-    const ws = new WebSocket(AISSTREAM_URL);
-
-    ws.on('open', () => {
-      connected = true;
-      console.log('  Connected to aisstream.io');
-
-      const subscription = {
-        APIKey: apiKey,
-        BoundingBoxes: BOUNDING_BOXES,
-        FilterMessageTypes: ['PositionReport', 'ShipStaticData'],
-      };
-      ws.send(JSON.stringify(subscription));
-    });
-
-    ws.on('message', (raw) => {
-      try {
-        const msg = JSON.parse(raw.toString());
-        messageCount++;
-
-        if (messageCount % 500 === 0) {
-          console.log('    ... ' + messageCount + ' messages, ' + vessels.size + ' vessels');
-        }
-
-        const meta = msg.MetaData;
-        if (!meta) return;
-
-        const mmsi = String(meta.MMSI || '');
-        if (!mmsi || mmsi.length < 5) return;
-
-        const lat = meta.latitude;
-        const lon = meta.longitude;
-        if (lat == null || lon == null || lat === 0 && lon === 0) return;
-
-        // Build/update vessel record
-        const existing = vessels.get(mmsi) || {};
-        const vessel = {
-          mmsi,
-          name: meta.ShipName?.trim() || existing.name || '',
-          lat,
-          lon,
-          speed: null,
-          course: null,
-          heading: null,
-          navStatus: existing.navStatus || '',
-          shipType: existing.shipType || 0,
-          shipCategory: existing.shipCategory || 'Unknown',
-          destination: existing.destination || '',
-          flag: meta.country_code || existing.flag || '',
-          lastUpdate: meta.time_utc || new Date().toISOString(),
-          ...existing, // preserve previous fields
-          // Always update position from latest message
-          lat: lat,
-          lon: lon,
-          lastUpdate: meta.time_utc || new Date().toISOString(),
-        };
-
-        // Extract position-specific fields
-        if (msg.MessageType === 'PositionReport') {
-          const pr = msg.Message?.PositionReport;
-          if (pr) {
-            vessel.speed = pr.Sog ?? vessel.speed;
-            vessel.course = pr.Cog ?? vessel.course;
-            vessel.heading = pr.TrueHeading !== 511 ? pr.TrueHeading : vessel.heading;
-            vessel.navStatus = getNavStatus(pr.NavigationalStatus);
-          }
-        }
-
-        // Extract static data
-        if (msg.MessageType === 'ShipStaticData') {
-          const sd = msg.Message?.ShipStaticData;
-          if (sd) {
-            vessel.name = sd.Name?.trim() || vessel.name;
-            vessel.shipType = sd.Type ?? vessel.shipType;
-            vessel.shipCategory = getShipCategory(sd.Type);
-            vessel.destination = sd.Destination?.trim() || vessel.destination;
-            vessel.imo = sd.ImoNumber || vessel.imo;
-            vessel.callsign = sd.CallSign?.trim() || vessel.callsign;
-            vessel.length = sd.Dimension?.A + sd.Dimension?.B || vessel.length;
-            vessel.width = sd.Dimension?.C + sd.Dimension?.D || vessel.width;
-          }
-        }
-
-        // Update name from metadata if still empty
-        if (!vessel.name && meta.ShipName) vessel.name = meta.ShipName.trim();
-
-        vessels.set(mmsi, vessel);
-
-        // Cap collection
-        if (vessels.size >= MAX_VESSELS) {
-          console.log('  Hit vessel cap (' + MAX_VESSELS + '), stopping early');
-          clearTimeout(timeout);
-          ws.close();
-          resolve(Array.from(vessels.values()));
-        }
-      } catch {
-        // Skip malformed messages
-      }
-    });
-
-    ws.on('error', (err) => {
-      console.error('  WebSocket error:', err.message);
-      if (!connected) {
-        clearTimeout(timeout);
-        resolve(null);
-      }
-    });
-
-    ws.on('close', (code) => {
-      if (code !== 1000 && vessels.size === 0) {
-        console.warn('  WebSocket closed with code ' + code + ' before collecting data');
-        clearTimeout(timeout);
-        resolve(null);
-      }
-    });
+async function readArea([south, west, north, east]) {
+  const token = process.env.OPENWATERS_AIS_TOKEN;
+  const resp = await fetch(`https://ais.openwaters.io/v1/vessels?bbox=${south},${west},${north},${east}&kind=vessel&max_age=30m&min_sog=0.5`, {
+    headers: { Accept: 'application/json', 'User-Agent': 'WorldMonitor/2.6 (+https://osintworldview.vercel.app)', ...(token && { Authorization: `Bearer ${token}` }) },
+    signal: AbortSignal.timeout(20_000),
   });
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  const { features = [] } = await resp.json();
+  // Naval ships first, then the largest classes.
+  const rank = (t = 0) => (t === 35 ? 0 : t >= 80 && t < 90 ? 1 : t >= 70 && t < 80 ? 2 : t >= 60 && t < 70 ? 3 : 4);
+  return features
+    .filter((f) => f.properties?.mmsi && Number.isFinite(f.geometry?.coordinates?.[1]))
+    .sort((a, b) => rank(a.properties.type) - rank(b.properties.type))
+    .slice(0, PER_AREA)
+    .map(({ geometry, properties: p }) => ({
+      mmsi: String(p.mmsi), name: p.name ?? '', lat: geometry.coordinates[1], lon: geometry.coordinates[0],
+      speed: p.sog ?? null, course: p.cog ?? null, heading: p.heading ?? null, navStatus: getNavStatus(p.nav_status),
+      shipType: p.type ?? 0, shipCategory: getShipCategory(p.type), destination: p.destination ?? '', flag: p.flag ?? '',
+      lastUpdate: p.seen ?? new Date().toISOString(),
+    }));
+}
+
+async function collectVesselPositions() {
+  const vessels = new Map();
+  for (const area of AREAS) {
+    try {
+      for (const v of await readArea(area)) vessels.set(v.mmsi, v);
+    } catch (err) {
+      console.warn(`  Area ${area.join(',')}: ${err.message}`);
+    }
+    await new Promise((r) => setTimeout(r, PAUSE_MS));
+  }
+  return [...vessels.values()];
 }
 
 async function main() {
-  console.log('=== seed-ais-vessels: AIS Vessel Position Snapshot ===');
-
+  console.log('=== seed-ais-vessels: ship overview ===');
   const vessels = await collectVesselPositions();
-
-  if (!vessels || vessels.length === 0) {
-    console.warn('  No vessel data collected — check AISSTREAM_API_KEY');
-    console.log('=== Done (no data) ===');
-    return;
-  }
+  // Keep the last good overview instead of replacing it with nothing.
+  if (!vessels.length) throw new Error('no area could be read');
 
   // Categorize for stats
   const categories = {};
@@ -244,8 +114,8 @@ async function main() {
     count: vessels.length,
     categories,
     collectedAt: new Date().toISOString(),
-    source: 'aisstream.io',
-    boundingBoxes: BOUNDING_BOXES.length,
+    source: 'Open Waters AIS',
+    boundingBoxes: AREAS.length,
   };
 
   await withRetry(() => writeExtraKey(CANONICAL_KEY, payload, TTL));
@@ -280,5 +150,5 @@ async function main() {
 
 main().catch(err => {
   console.error('FATAL:', err.message || err);
-  process.exit(0);
+  process.exit(1);
 });

@@ -69,7 +69,7 @@ export const LAYER_REGISTRY: Record<keyof MapLayers, LayerDefinition> = {
   conflicts:                def('conflicts',                '&#9876;',   'conflictZones',            'Conflict Zones',           'conflict'),
   ucdpEvents:               def('ucdpEvents',               '&#9876;',   'ucdpEvents',               'Armed Conflict Events',    'conflict'),
   protests:                 def('protests',                 '&#128226;', 'protests',                 'Protests',                 'conflict'),
-  missileStrikes:           def('missileStrikes',           '&#128165;', 'missileStrikes',           'Missile/Drone Strikes',    'conflict'),
+  missileStrikes:           def('missileStrikes',           '&#128165;', 'liveConflict',             'Live Conflict Events',     'conflict', ['flat']),
   conflictForecast:         def('conflictForecast',         '&#128200;', 'conflictForecast',         'Conflict Forecast',        'conflict', ['flat']),
   warcam:                   def('warcam',                   '&#127909;', 'warcam',                   'Conflict Zone Media',      'conflict'),
 
@@ -100,7 +100,7 @@ export const LAYER_REGISTRY: Record<keyof MapLayers, LayerDefinition> = {
   // Maritime & Aviation
   ais:                      def('ais',                      '&#128674;', 'shipTraffic',              'Ship Traffic',             'maritime-aviation'),
   tradeRoutes:              def('tradeRoutes',              '&#9875;',   'tradeRoutes',              'Trade Routes',             'maritime-aviation'),
-  flights:                  def('flights',                  '&#9992;',   'flightDelays',             'Aviation',                 'maritime-aviation'),
+  flights:                  def('flights',                  '&#9992;',   'liveAircraft',             'Live Aircraft',                 'maritime-aviation'),
 
   // Environmental
   climate:                  def('climate',                  '&#127787;', 'climateAnomalies',         'Climate Anomalies',        'environmental'),

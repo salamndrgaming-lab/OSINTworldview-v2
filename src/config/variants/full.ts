@@ -67,7 +67,7 @@ export const DEFAULT_PANELS: Record<string, PanelConfig> = {
 // Map layers for geopolitical view
 export const DEFAULT_MAP_LAYERS: MapLayers = {
   gpsJamming: false,
-  satellites: false,
+  satellites: true,
 
 
   conflicts: true,
@@ -86,7 +86,7 @@ export const DEFAULT_MAP_LAYERS: MapLayers = {
   cyberThreats: false,
   datacenters: false,
   protests: false,
-  flights: false,
+  flights: true,
   military: false,
   natural: false,
   spaceports: false,

@@ -249,10 +249,10 @@ async function fetchPersonsOfInterest() {
       locationConfidence: loc.confidence,
       locationSource:     loc.source,
       locationReasoning:  loc.reasoning,
-      summary:        aiProfile?.summary || `${person.role}. ${mentionCount} mentions in global media over the past week.`,
+      summary:        aiProfile?.summary || `${person.role}. ${mentionCount > 0 ? `${mentionCount} mentions in global media over the past week.` : 'Media mentions could not be measured this time.'}`,
       recentActivity: Array.isArray(aiProfile?.recentActivity) ? aiProfile.recentActivity
                       : aiProfile?.recentActivity ? [String(aiProfile.recentActivity)]
-                      : [articles[0]?.title || 'No recent activity detected'],
+                      : [articles[0]?.title || 'No recent headlines available'],
       riskLevel:          aiProfile?.riskLevel || 'medium',
       riskReason:         aiProfile?.riskReason || '',
       associatedEntities: aiProfile?.associatedEntities || [],

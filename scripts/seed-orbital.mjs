@@ -28,7 +28,10 @@ async function seedOrbital() {
   }
 
   console.log(`  Fetched ${tles.length} active satellite TLEs`);
-  await withRetry(() => writeExtraKey(CANONICAL_KEY, tles, TTL));
+  await withRetry(() => writeExtraKey(CANONICAL_KEY, {
+    // Field order is read by src/services/satellites.ts and api/satellites.js.
+    satellites: tles.map((g) => [g.OBJECT_NAME, g.NORAD_CAT_ID, g.EPOCH, g.MEAN_MOTION, g.ECCENTRICITY, g.INCLINATION, g.RA_OF_ASC_NODE, g.ARG_OF_PERICENTER, g.MEAN_ANOMALY, g.BSTAR, g.MEAN_MOTION_DOT]),
+  }, TTL));
   console.log(`✅ Orbital TLE seeded (${tles.length} satellites)`);
 }
 

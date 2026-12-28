@@ -14,7 +14,6 @@ interface WindyWebcam {
   url?: { current?: { desktop?: string } };
 }
 import { MapboxOverlay } from '@deck.gl/mapbox';
-import { TripsLayer } from '@deck.gl/geo-layers';
 import type { Layer, LayersList, PickingInfo } from '@deck.gl/core';
 import { GeoJsonLayer, ScatterplotLayer, PathLayer, IconLayer, TextLayer, PolygonLayer } from '@deck.gl/layers';
 import maplibregl from 'maplibre-gl';
@@ -50,7 +49,9 @@ import type {
 import type { AisPositionData } from '@/services/maritime';
 import { fetchMilitaryBases, type MilitaryBaseCluster as ServerBaseCluster } from '@/services/military-bases';
 import type { AirportDelayAlert, PositionSample } from '@/services/aviation';
-import { fetchAircraftPositions } from '@/services/aviation';
+import { LiveOverlay } from './map/LiveOverlay';
+import { LIVE_ICON_ATLAS, LIVE_ICON_MAPPING, type VehicleIcon } from '@/config/live-icons';
+import type { Track } from '@/services/live/feeds';
 import { type IranEvent, getIranEventColor, getIranEventRadius } from '@/services/conflict';
 import type { GpsJamHex } from '@/services/gps-interference';
 import { fetchImageryScenes } from '@/services/imagery';
@@ -274,18 +275,12 @@ const MARKER_ICONS = {
   circle: 'data:image/svg+xml;base64,' + btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><circle cx="16" cy="16" r="14" fill="white"/></svg>`),
   // Star - for special markers
   star: 'data:image/svg+xml;base64,' + btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><polygon points="16,2 20,12 30,12 22,19 25,30 16,23 7,30 10,19 2,12 12,12" fill="white"/></svg>`),
-  // Airplane silhouette - top-down with wings and tail (pointing north, rotated by trackDeg)
-  plane: 'data:image/svg+xml;base64,' + btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path d="M16 2 L17.5 10 L17 12 L27 17 L27 19 L17 16 L17 24 L20 26.5 L20 28 L16 27 L12 28 L12 26.5 L15 24 L15 16 L5 19 L5 17 L15 12 L14.5 10 Z" fill="white"/></svg>`),
-  // Ship silhouette - AIS-style top-down vessel with pointed bow and wide beam (pointing north)
-  ship: 'data:image/svg+xml;base64,' + btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path d="M16 1 L22 10 L22 24 L20 28 L12 28 L10 24 L10 10 Z" fill="white" stroke="rgba(0,0,0,0.3)" stroke-width="0.5"/><line x1="16" y1="4" x2="16" y2="12" stroke="rgba(0,0,0,0.2)" stroke-width="1"/></svg>`),
 };
 
 const BASES_ICON_MAPPING = { triangleUp: { x: 0, y: 0, width: 32, height: 32, mask: true } };
 const NUCLEAR_ICON_MAPPING = { hexagon: { x: 0, y: 0, width: 32, height: 32, mask: true } };
 const DATACENTER_ICON_MAPPING = { square: { x: 0, y: 0, width: 32, height: 32, mask: true } };
 
-const AIRCRAFT_ICON_MAPPING = { plane: { x: 0, y: 0, width: 32, height: 32, mask: true, anchorY: 16 } };
-const SHIP_ICON_MAPPING = { ship: { x: 0, y: 0, width: 32, height: 32, mask: true, anchorY: 16 } };
 
 const CONFLICT_COUNTRY_ISO: Record<string, string[]> = {
   iran: ['IR'],
@@ -324,6 +319,7 @@ export class DeckGLMap {
   private aisDisruptions: AisDisruptionEvent[] = [];
   private aisDensity: AisDensityZone[] = [];
   private aisVessels: AisPositionData[] = [];
+  private liveOverlay: LiveOverlay | null = null;
   private cableAdvisories: CableAdvisory[] = [];
   private repairShips: RepairShip[] = [];
   private healthByCableId: Record<string, CableHealthRecord> = {};
@@ -339,17 +335,6 @@ export class DeckGLMap {
   private firmsFireData: Array<{ lat: number; lon: number; brightness: number; frp: number; confidence: number; region: string; acq_date: string; daynight: string }> = [];
   private techEvents: TechEventMarker[] = [];
   private flightDelays: AirportDelayAlert[] = [];
-  private aircraftPositions: any[] = [];
-  private flightWorker: Worker | null = null;
-  private flightHistory: Map<string, {path: number[][], timestamps: number[]}> = new Map();
-  /** Active flight category filters — all enabled by default */
-  private flightCategoryFilters: Record<string, boolean> = {
-    'Military/Gov': true,
-    'Cargo': true,
-    'General Aviation': true,
-    'Commercial': true,
-  };
-  private aircraftFetchTimer: ReturnType<typeof setInterval> | null = null;
   private news: NewsItem[] = [];
   private newsLocations: Array<{ lat: number; lon: number; title: string; threatLevel: string; timestamp?: Date }> = [];
   private newsLocationFirstSeen = new Map<string, number>();
@@ -372,7 +357,6 @@ export class DeckGLMap {
   private renewableInstallations: RenewableInstallation[] = [];
   private webcamData: Array<WebcamEntry | WebcamCluster> = [];
   private poiPins: Array<{ name: string; role: string; location: string; riskLevel: string; lat: number; lng: number; riskColor: [number, number, number, number]; confidence: number; activityScore: number; summary: string; region: string }> = [];
-  private missileEvents: Array<{ id: string; title: string; eventType: string; severity: string; latitude: number; longitude: number; locationName: string; timestamp: number; sources: string[]; dataSource: string }> = [];
   private conflictForecasts: Array<{ countryCode: string; countryName: string; predictedLogFatalities: number; estimatedFatalities: number; probability: number | null; lat: number; lon: number }> = [];
   private diseaseOutbreaks: Array<{ id: string; title: string; diseaseType: string; severity: string; country: string; latitude: number; longitude: number; timestamp: number; sourceUrl: string; dataSource: string }> = [];
   private radiationReadings: Array<{ id: string | number; latitude: number; longitude: number; cpm: number; usvh: number; isAnomaly: boolean; capturedAt: string | null }> = [];
@@ -450,14 +434,10 @@ export class DeckGLMap {
   private lastPipelineHighlightSignature = '';
   private debouncedRebuildLayers: (() => void) & { cancel(): void };
   private debouncedFetchBases: (() => void) & { cancel(): void };
-  private debouncedFetchAircraft: (() => void) & { cancel(): void };
   private rafUpdateLayers: (() => void) & { cancel(): void };
   private handleThemeChange: () => void;
   private handleMapThemeChange: () => void;
   private moveTimeoutId: ReturnType<typeof setTimeout> | null = null;
-  private lastAircraftFetchCenter: [number, number] | null = null;
-  private lastAircraftFetchZoom = -1;
-  private aircraftFetchSeq = 0;
 
   constructor(container: HTMLElement, initialState: DeckMapState) {
     this.container = container;
@@ -475,28 +455,7 @@ export class DeckGLMap {
       this.maplibreMap.triggerRepaint();
     }, 150);
     this.debouncedFetchBases = debounce(() => this.fetchServerBases(), 300);
-    this.debouncedFetchAircraft = debounce(() => this.fetchViewportAircraft(), 500);
 
-    try {
-      this.flightWorker = new Worker(new URL('../workers/flight-worker.ts', import.meta.url));
-      this.flightWorker.onmessage = (e: MessageEvent) => {
-        const flights = e.data;
-        const now = Date.now() / 1000;
-        flights.forEach((f: any) => {
-          const existing = this.flightHistory.get(f.id) || { path: [], timestamps: [] };
-          const lastCoord = existing.path[existing.path.length - 1];
-          if (!lastCoord || lastCoord[0] !== f.coords[0] || lastCoord[1] !== f.coords[1]) {
-            const newPath = [...existing.path.slice(-14), f.coords];
-            const newTimes = [...existing.timestamps.slice(-14), now];
-            this.flightHistory.set(f.id, { path: newPath, timestamps: newTimes });
-          }
-        });
-        this.aircraftPositions = flights;
-        this.debouncedRebuildLayers();
-      };
-    } catch (err) {
-      console.error('Flight worker failed to load', err);
-    }
     this.rafUpdateLayers = rafSchedule(() => {
       if (this.renderPaused || this.webglLost || !this.maplibreMap) return;
       try { this.deckOverlay?.setProps({ layers: this.buildLayers() }); } catch { /* map mid-teardown */ }
@@ -747,6 +706,11 @@ export class DeckGLMap {
     });
 
     this.maplibreMap.addControl(this.deckOverlay as unknown as maplibregl.IControl);
+    if (!isHappyVariant) {
+      this.liveOverlay?.destroy(); // the map is rebuilt when its basemap fails
+      this.liveOverlay = new LiveOverlay(this.maplibreMap, this.container, this.state.layers, (tracks) => this.reportAircraft(tracks));
+      if (this.aisVessels.length) this.liveOverlay.setSavedShips(this.aisVessels);
+    }
 
     this.maplibreMap.on('movestart', () => {
       if (this.moveTimeoutId) {
@@ -759,7 +723,6 @@ export class DeckGLMap {
       this.lastSCZoom = -1;
       this.rafUpdateLayers();
       this.debouncedFetchBases();
-      this.debouncedFetchAircraft();
       this.state.zoom = this.maplibreMap?.getZoom() ?? this.state.zoom;
       this.onStateChange?.(this.getState());
       if (this.state.layers.satellites) {
@@ -1251,7 +1214,9 @@ export class DeckGLMap {
     const filteredOutages = mapLayers.outages ? this.filterByTime(this.outages, (outage) => outage.pubDate) : [];
     const filteredCableAdvisories = mapLayers.cables ? this.filterByTime(this.cableAdvisories, (advisory) => advisory.reported) : [];
     const filteredFlightDelays = mapLayers.flights ? this.filterByTime(this.flightDelays, (delay) => delay.updatedAt) : [];
-    const filteredMilitaryFlights = mapLayers.military ? this.filterByTime(this.militaryFlights, (flight) => flight.lastSeen) : [];
+    const filteredMilitaryFlights = mapLayers.military ? this.filterByTime(this.militaryFlights, (flight) => flight.lastSeen)
+      // Saved by the scheduled job: hours later the aircraft is somewhere else.
+      .filter((flight) => Date.now() - new Date(flight.lastSeen).getTime() < 15 * 60_000) : [];
     const filteredMilitaryVessels = mapLayers.military ? this.filterByTime(this.militaryVessels, (vessel) => vessel.lastAisUpdate) : [];
     const filteredMilitaryFlightClusters = mapLayers.military ? this.filterMilitaryFlightClustersByTime(this.militaryFlightClusters) : [];
     const filteredMilitaryVesselClusters = mapLayers.military ? this.filterMilitaryVesselClustersByTime(this.militaryVesselClusters) : [];
@@ -1369,11 +1334,6 @@ export class DeckGLMap {
       layers.push(this.createAisDensityLayer());
     }
 
-    // AIS individual vessel positions
-    if (mapLayers.ais && this.aisVessels.length > 0) {
-      layers.push(this.createAisVesselLayer());
-    }
-
     // AIS disruptions layer (spoofing/jamming)
     if (mapLayers.ais && this.aisDisruptions.length > 0) {
       layers.push(this.createAisDisruptionsLayer());
@@ -1405,80 +1365,6 @@ export class DeckGLMap {
       const closures = filteredFlightDelays.filter(d => d.delayType === 'closure');
       if (closures.length > 0) {
         layers.push(this.createNotamOverlayLayer(closures));
-      }
-    }
-
-    // Aircraft positions layer (live tracking, under flights toggle)
-    if (mapLayers.flights && this.aircraftPositions.length > 0) {
-      // Filter by user-selected categories
-      const visibleAircraft = this.aircraftPositions.filter(
-        (d: any) => this.flightCategoryFilters[d.category] !== false
-      );
-
-      if (visibleAircraft.length > 0) {
-        // Faint trails behind each aircraft
-        const visibleIds = new Set(visibleAircraft.map((d: any) => d.id));
-        const visibleHistory = Array.from(this.flightHistory.entries())
-          .filter(([key]) => visibleIds.has(key))
-          .map(([, val]) => val);
-
-        layers.push(
-          new TripsLayer({
-            id: 'flight-trails',
-            data: visibleHistory,
-            getPath: (d: any) => d.path,
-            getTimestamps: (d: any) => d.timestamps,
-            getColor: [255, 255, 255],
-            opacity: 0.25,
-            widthMinPixels: 1,
-            trailLength: 600,
-            currentTime: Date.now() / 1000
-          })
-        );
-
-        // Airplane icons — shaped like planes, colored by category, rotated by heading
-        layers.push(
-          new IconLayer({
-            id: 'global-flights',
-            data: visibleAircraft,
-            getPosition: (d: any) => d.coords,
-            iconAtlas: MARKER_ICONS.plane,
-            iconMapping: AIRCRAFT_ICON_MAPPING,
-            getIcon: () => 'plane',
-            getSize: (d: any) => {
-              if (d.category === 'Military/Gov') return 26;
-              if (d.category === 'Cargo') return 22;
-              return 18;
-            },
-            getColor: (d: any) => d.color || [0, 150, 255],
-            getAngle: (d: any) => -d.heading,
-            sizeMinPixels: 6,
-            sizeMaxPixels: 32,
-            sizeScale: 1,
-            billboard: false,
-            pickable: true,
-            autoHighlight: true,
-            highlightColor: [255, 255, 255, 100],
-          })
-        );
-
-        // Labels — callsign, visible at zoom 6+
-        layers.push(
-          new TextLayer({
-            id: 'flight-labels',
-            data: visibleAircraft,
-            getPosition: (d: any) => [d.coords[0], d.coords[1], (d.coords[2] || 0) + 200],
-            getText: (d: any) => this.state.zoom > 6 ? d.label : '',
-            getSize: 11,
-            getColor: (d: any) => d.color || [255, 255, 255],
-            outlineWidth: 2,
-            outlineColor: [0, 0, 0, 200],
-            getTextAnchor: 'start',
-            getAlignmentBaseline: 'center',
-            getPixelOffset: [12, 0],
-            billboard: true,
-          })
-        );
       }
     }
 
@@ -1660,12 +1546,6 @@ export class DeckGLMap {
     // POI markers layer
     if (mapLayers.poi && this.poiPins.length > 0) {
       layers.push(this.createPOILayer());
-    }
-
-    // Missile / drone strike events layer
-    if (mapLayers.missileStrikes && this.missileEvents.length > 0) {
-      layers.push(this.createMissileStrikesLayer());
-      layers.push(this.createGhostLayer('missile-strikes-layer', this.missileEvents, d => [d.longitude, d.latitude], { radiusMinPixels: 10 }));
     }
 
     // Conflict forecast layer (choropleth-like scatter of country centroids)
@@ -2384,45 +2264,6 @@ export class DeckGLMap {
     });
   }
 
-  private createAisVesselLayer(): IconLayer {
-    return new IconLayer({
-      id: 'ais-vessels-layer',
-      data: this.aisVessels,
-      getPosition: (d: AisPositionData) => [d.lon, d.lat],
-      iconAtlas: MARKER_ICONS.ship,
-      iconMapping: SHIP_ICON_MAPPING,
-      getIcon: () => 'ship',
-      getSize: (d: AisPositionData) => {
-        const t = d.shipType ?? 0;
-        if (t >= 80 && t < 90) return 28; // tankers — largest
-        if (t >= 70 && t < 80) return 24; // cargo
-        if (t >= 60 && t < 70) return 22; // passenger
-        if (t === 35) return 26;           // military
-        if (t >= 30 && t < 40) return 18;  // fishing/towing
-        return 18;
-      },
-      getColor: (d: AisPositionData) => {
-        const t = d.shipType ?? 0;
-        if (t >= 80 && t < 90) return [255, 140, 20, 240] as [number, number, number, number];  // tanker = orange
-        if (t >= 70 && t < 80) return [30, 190, 255, 220] as [number, number, number, number];  // cargo = cyan
-        if (t >= 60 && t < 70) return [150, 110, 255, 220] as [number, number, number, number]; // passenger = purple
-        if (t === 35) return [255, 60, 60, 240] as [number, number, number, number];             // military = red
-        if (t >= 30 && t < 40) return [100, 200, 120, 200] as [number, number, number, number]; // fishing = green
-        if (t >= 50 && t < 56) return [255, 220, 80, 210] as [number, number, number, number];  // service = yellow
-        return [180, 200, 220, 180] as [number, number, number, number];                         // other = light steel
-      },
-      getAngle: (d: AisPositionData) => -(d.heading ?? d.course ?? 0),
-      sizeMinPixels: 4,
-      sizeMaxPixels: 32,
-      sizeScale: 1,
-      billboard: false,
-      pickable: true,
-      stroked: false,
-      autoHighlight: true,
-      highlightColor: [255, 255, 255, 120],
-    });
-  }
-
   private createCableAdvisoriesLayer(advisories: CableAdvisory[]): ScatterplotLayer {
     // Cable fault/maintenance advisories
     return new ScatterplotLayer({
@@ -2459,25 +2300,20 @@ export class DeckGLMap {
     });
   }
 
-  private createMilitaryVesselsLayer(vessels: MilitaryVessel[]): ScatterplotLayer {
-    return new ScatterplotLayer({
+  private createMilitaryVesselsLayer(vessels: MilitaryVessel[]): IconLayer {
+    const color = (d: MilitaryVessel): [number, number, number, number] =>
+      (d.usniSource ? [255, 176, 92, 235] : [255, 92, 92, 245]); // orange: approximate fleet report, red: live AIS
+    return new IconLayer<MilitaryVessel>({
       id: 'military-vessels-layer',
       data: vessels,
       getPosition: (d) => [d.lon, d.lat],
-      getRadius: 6000,
-      getFillColor: (d) => {
-        if (d.usniSource) return [255, 160, 60, 160] as [number, number, number, number]; // Orange, lower alpha for USNI-only
-        return COLORS.vesselMilitary;
-      },
-      radiusMinPixels: 4,
-      radiusMaxPixels: 10,
+      iconAtlas: LIVE_ICON_ATLAS,
+      iconMapping: LIVE_ICON_MAPPING,
+      getIcon: (d) => (d.vesselType === 'carrier' ? 'carrier' : 'warship'),
+      getSize: (d) => (d.vesselType === 'carrier' ? 40 : 24),
+      getAngle: (d) => (d.usniSource ? 0 : -(d.heading || 0)),
+      getColor: color,
       pickable: true,
-      stroked: true,
-      getLineColor: (d) => {
-        if (d.usniSource) return [255, 180, 80, 200] as [number, number, number, number]; // Orange outline
-        return [0, 0, 0, 0] as [number, number, number, number]; // No outline for AIS
-      },
-      lineWidthMinPixels: 2,
     });
   }
 
@@ -2500,15 +2336,21 @@ export class DeckGLMap {
     });
   }
 
-  private createMilitaryFlightsLayer(flights: MilitaryFlight[]): ScatterplotLayer {
-    return new ScatterplotLayer({
+  private createMilitaryFlightsLayer(flights: MilitaryFlight[]): IconLayer {
+    const icons: Partial<Record<MilitaryFlight['aircraftType'], VehicleIcon>> = {
+      fighter: 'fighter', bomber: 'bomber', transport: 'heavy', tanker: 'tanker', awacs: 'radar', reconnaissance: 'radar',
+      patrol: 'radar', helicopter: 'helicopter', drone: 'uav', special_ops: 'heavy',
+    };
+    return new IconLayer<MilitaryFlight>({
       id: 'military-flights-layer',
       data: flights,
       getPosition: (d) => [d.lon, d.lat],
-      getRadius: 8000,
-      getFillColor: COLORS.flightMilitary,
-      radiusMinPixels: 4,
-      radiusMaxPixels: 12,
+      iconAtlas: LIVE_ICON_ATLAS,
+      iconMapping: LIVE_ICON_MAPPING,
+      getIcon: (d) => icons[d.aircraftType] ?? 'airliner',
+      getSize: 24,
+      getAngle: (d) => -(d.heading || 0),
+      getColor: [255, 92, 92, 235],
       pickable: true,
     });
   }
@@ -3425,35 +3267,6 @@ export class DeckGLMap {
     });
   }
 
-  private createMissileStrikesLayer(): ScatterplotLayer {
-    // Show all events from seed (seed already curates to recent 24h from GDELT)
-    const recentEvents = this.missileEvents;
-
-    return new ScatterplotLayer({
-      id: 'missile-strikes-layer',
-      data: recentEvents,
-      getPosition: (d: (typeof this.missileEvents)[0]) => [d.longitude, d.latitude],
-      getRadius: (d: (typeof this.missileEvents)[0]) => {
-        if (d.severity === 'critical') return 30000;
-        if (d.severity === 'high') return 24000;
-        if (d.severity === 'medium') return 18000;
-        return 14000;
-      },
-      getFillColor: (d: (typeof this.missileEvents)[0]) => {
-        if (d.severity === 'critical') return [255, 0, 0, 220] as [number, number, number, number];
-        if (d.severity === 'high') return [255, 60, 0, 200] as [number, number, number, number];
-        if (d.severity === 'medium') return [255, 140, 0, 180] as [number, number, number, number];
-        return [255, 200, 0, 160] as [number, number, number, number];
-      },
-      getLineColor: [255, 255, 255, 120] as [number, number, number, number],
-      stroked: true,
-      lineWidthMinPixels: 1,
-      radiusMinPixels: 6,
-      radiusMaxPixels: 22,
-      pickable: true,
-    });
-  }
-
   // --- Conflict Forecast (country centroid scatter, sized+colored by predicted risk) ---
   private createConflictForecastLayer(): ScatterplotLayer {
     return new ScatterplotLayer({
@@ -3589,8 +3402,18 @@ export class DeckGLMap {
     } catch { /* viewport fetch failed silently */ }
   }
 
+  /** Passes live aircraft on to the airline panel in the format it already uses. */
+  private reportAircraft(tracks: Track[]): void {
+    this.onAircraftPositionsUpdate?.(tracks.filter((t) => t.plane).map((t) => ({
+      icao24: t.id, callsign: t.plane!.flight ?? '', lat: t.lat, lon: t.lon,
+      altitudeM: typeof t.plane!.alt_baro === 'number' ? t.plane!.alt_baro * 0.3048 : 0,
+      groundSpeedKts: t.plane!.gs ?? 0, trackDeg: t.course, verticalRate: (t.plane!.baro_rate ?? 0) * 0.00508,
+      onGround: t.plane!.alt_baro === 'ground', source: 'POSITION_SOURCE_UNSPECIFIED', observedAt: new Date(t.fixAt),
+    }) as unknown as PositionSample));
+  }
+
   private getTooltip(info: PickingInfo): { html: string } | null {
-    if (!info.object) return null;
+    if (!info.object || this.liveOverlay?.isHovering()) return null;
 
     const rawLayerId = info.layer?.id || '';
     const layerId = rawLayerId.endsWith('-ghost') ? rawLayerId.slice(0, -6) : rawLayerId;
@@ -3604,21 +3427,7 @@ export class DeckGLMap {
       case 'earthquakes-layer':
         return { html: `<div class="deckgl-tooltip"><strong>M${(obj.magnitude || 0).toFixed(1)} ${t('components.deckgl.tooltip.earthquake')}</strong><br/>${text(obj.place)}</div>` };
       case 'military-vessels-layer':
-        return { html: `<div class="deckgl-tooltip"><strong>${text(obj.name)}</strong><br/>${text(obj.operatorCountry)}</div>` };
-      case 'global-flights': {
-        const catColors: Record<string, string> = { 'Military/Gov': '#ff3232', 'Cargo': '#a064ff', 'General Aviation': '#b4b4b4', 'Commercial': '#0096ff' };
-        const catColor = catColors[obj.category] || '#0096ff';
-        const altFt = obj.coords?.[2] ? Math.round(obj.coords[2] / 0.3048) : 0;
-        const altStr = obj.onGround ? 'On Ground' : altFt > 0 ? `${altFt.toLocaleString()} ft` : '—';
-        const spdStr = obj.groundSpeed != null ? `${obj.groundSpeed} kts` : '—';
-        const vrStr = obj.verticalRate != null ? `${obj.verticalRate > 0 ? '+' : ''}${obj.verticalRate} ft/m` : '';
-        const sqkStr = obj.squawk ? `Squawk: ${text(obj.squawk)}` : '';
-        const regStr = obj.registration ? `Reg: ${text(obj.registration)}` : '';
-        const typeStr = obj.acType ? text(obj.acType) : 'UNK';
-        const emergStr = obj.emergency ? `<br/><span style="color:#ff4444;font-weight:700">⚠ EMERGENCY: ${text(obj.emergency).toUpperCase()}</span>` : '';
-        const details = [regStr, sqkStr].filter(Boolean).join(' · ');
-        return { html: `<div class="deckgl-tooltip" style="min-width:220px;max-width:300px"><div style="display:flex;align-items:center;gap:6px;margin-bottom:4px"><strong style="font-size:13px;flex:1">✈ ${text(obj.label)}</strong><span style="padding:1px 6px;border-radius:3px;font-size:9px;font-weight:700;background:${catColor}22;color:${catColor};border:1px solid ${catColor}44;text-transform:uppercase;white-space:nowrap">${text(obj.category)}</span></div>${emergStr}<div style="opacity:.9;margin-bottom:3px">${text(obj.operator)} · <span style="opacity:.7">${typeStr}</span></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:2px 12px;font-size:10px;opacity:.75"><span>Alt: ${altStr}</span><span>Spd: ${spdStr}</span><span>Hdg: ${Math.round(obj.heading || 0)}°</span><span>${vrStr}</span></div>${details ? `<div style="font-size:10px;opacity:.6;margin-top:3px">${details}</div>` : ''}<div style="font-size:9px;opacity:.45;margin-top:3px">ICAO: ${text(obj.id)}</div></div>` };
-      }
+        return { html: `<div class="deckgl-tooltip"><strong>${text(obj.name)}</strong><br/>${text(obj.vesselType)} · ${text(obj.operatorCountry)}${obj.usniSource ? `<br/>Approximate area: ${text(obj.usniRegion)}<br/>USNI fleet report, ${text(obj.usniArticleDate)}` : ''}</div>` };
       case 'military-flights-layer':
         return { html: `<div class="deckgl-tooltip"><strong>${text(obj.callsign || obj.registration || t('components.deckgl.tooltip.militaryAircraft'))}</strong><br/>${text(obj.type)}</div>` };
       case 'military-vessel-clusters-layer':
@@ -3723,8 +3532,6 @@ export class DeckGLMap {
         return { html: `<div class="deckgl-tooltip"><strong>${text(obj.name)} (${text(obj.iata)})</strong><br/>${text(obj.severity)}: ${text(obj.reason)}</div>` };
       case 'notam-overlay-layer':
         return { html: `<div class="deckgl-tooltip"><strong style="color:#ff2828;">&#9888; NOTAM CLOSURE</strong><br/>${text(obj.name)} (${text(obj.iata)})<br/><span style="opacity:.7">${text((obj.reason || '').slice(0, 100))}</span></div>` };
-      case 'aircraft-positions-layer':
-        return { html: `<div class="deckgl-tooltip"><strong>${text(obj.callsign || obj.icao24)}</strong><br/>${obj.altitudeFt?.toLocaleString() ?? 0} ft · ${obj.groundSpeedKts ?? 0} kts · ${Math.round(obj.trackDeg ?? 0)}°</div>` };
       case 'apt-groups-layer':
         return { html: `<div class="deckgl-tooltip"><strong>${text(obj.name)}</strong><br/>${text(obj.aka)}<br/>${t('popups.sponsor')}: ${text(obj.sponsor)}</div>` };
       case 'minerals-layer':
@@ -3744,14 +3551,6 @@ export class DeckGLMap {
         const commoditiesStr = Array.isArray(obj.commodities) ? obj.commodities.join(', ') : '';
         const volumeStr = obj.annualVolumeMt ? `<br/><span style="opacity:.75">${text(String(obj.annualVolumeMt))}Mt/yr</span>` : '';
         return { html: `<div class="deckgl-tooltip"><strong>⚓ ${text(obj.name)}</strong><br/>${text(obj.country)}<br/>${text(commoditiesStr)}${volumeStr}</div>` };
-      }
-      case 'ais-vessels-layer': {
-        const shipTypeNames: Record<string, string> = { '6': 'Passenger', '7': 'Cargo', '8': 'Tanker', '9': 'Other' };
-        const shipCat = shipTypeNames[String(Math.floor((obj.shipType ?? 0) / 10))] || 'Vessel';
-        const speedKn = obj.speed != null ? `${Number(obj.speed).toFixed(1)} kn` : '';
-        const hdg = obj.heading != null ? `${obj.heading}°` : '';
-        const detail = [speedKn, hdg].filter(Boolean).join(' · ');
-        return { html: `<div class="deckgl-tooltip"><strong>🚢 ${text(obj.name || obj.mmsi || 'Unknown')}</strong><br/>${text(shipCat)}${obj.mmsi ? ` · MMSI ${text(obj.mmsi)}` : ''}${detail ? `<br/>${text(detail)}` : ''}</div>` };
       }
       case 'ais-disruptions-layer':
         return { html: `<div class="deckgl-tooltip"><strong>AIS ${text(obj.type || t('components.deckgl.tooltip.disruption'))}</strong><br/>${text(obj.severity)} ${t('popups.severity')}<br/>${text(obj.description)}</div>` };
@@ -3836,16 +3635,6 @@ export class DeckGLMap {
         const rc = riskColors[obj.riskLevel] || '#eab308';
         return { html: `<div class="deckgl-tooltip"><strong>👤 ${text(obj.name)}</strong><br/>${text(obj.role)}<br/><span style="color:${rc};text-transform:uppercase;font-weight:700;font-size:10px">${text(obj.riskLevel)}</span> · 📍 ${text(obj.location)}<br/><span style="opacity:.7">${text((obj.summary || '').slice(0, 100))}</span></div>` };
       }
-      case 'missile-strikes-layer': {
-        const sevColors: Record<string, string> = { critical: '#ff0000', high: '#ff3c00', medium: '#ff8c00', low: '#ffc800' };
-        const sc = sevColors[obj.severity] || '#ff8c00';
-        const typeIcons: Record<string, string> = { missile: '🚀', drone: '🛩️', airstrike: '💣' };
-        const icon = typeIcons[obj.eventType] || '💥';
-        const age = obj.timestamp ? Math.round((Date.now() - obj.timestamp) / 3600_000) : 0;
-        const ageStr = age < 1 ? '<1h ago' : `${age}h ago`;
-        const srcStr = Array.isArray(obj.sources) && obj.sources.length > 0 ? obj.sources[0] : (obj.dataSource || 'GDELT');
-        return { html: `<div class="deckgl-tooltip"><strong>${icon} ${text(obj.eventType?.toUpperCase() || 'STRIKE')}</strong><br/>${text((obj.title || '').slice(0, 100))}<br/><span style="color:${sc};text-transform:uppercase;font-weight:700;font-size:10px">${text(obj.severity)}</span> · 📍 ${text(obj.locationName)} · ${ageStr}<br/><span style="opacity:.7">Source: ${text(srcStr)}</span></div>` };
-      }
       case 'conflict-forecast-layer': {
         const lf = obj.predictedLogFatalities ?? 0;
         const riskLabel = lf > 5 ? 'EXTREME' : lf > 3 ? 'HIGH' : lf > 1 ? 'ELEVATED' : 'LOW';
@@ -3898,6 +3687,7 @@ export class DeckGLMap {
   ]);
 
   private handleClick(info: PickingInfo): void {
+    if (this.liveOverlay?.handleClick(info.x, info.y)) return;
     const isChoropleth = info.layer?.id ? DeckGLMap.CHOROPLETH_LAYER_IDS.has(info.layer.id) : false;
     if (!info.object || isChoropleth) {
       if (info.coordinate && this.onCountryClick) {
@@ -4116,7 +3906,6 @@ export class DeckGLMap {
       'ports-layer': 'port',
       'flight-delays-layer': 'flight',
       'notam-overlay-layer': 'flight',
-      'aircraft-positions-layer': 'aircraft',
       'startup-hubs-layer': 'startupHub',
       'tech-hqs-layer': 'techHQ',
       'accelerators-layer': 'accelerator',
@@ -4124,7 +3913,6 @@ export class DeckGLMap {
       'tech-events-layer': 'techEvent',
       'apt-groups-layer': 'apt',
       'minerals-layer': 'mineral',
-      'ais-vessels-layer': 'ais',
       'ais-disruptions-layer': 'ais',
       'gps-jamming-layer': 'gpsJamming',
       'cable-advisories-layer': 'cable-advisory',
@@ -4376,10 +4164,7 @@ export class DeckGLMap {
         const layer = (input as HTMLInputElement).closest('.layer-toggle')?.getAttribute('data-layer') as keyof MapLayers;
         if (layer) {
           this.state.layers[layer] = (input as HTMLInputElement).checked;
-          if (layer === 'flights') {
-            this.manageAircraftTimer((input as HTMLInputElement).checked);
-            this.updateFlightCategorySubpanel((input as HTMLInputElement).checked);
-          }
+          this.liveOverlay?.setLayers(this.state.layers);
           this.render();
           this.onLayerChange?.(layer, (input as HTMLInputElement).checked, 'user');
           if (layer === 'ciiChoropleth') {
@@ -4798,7 +4583,7 @@ export class DeckGLMap {
 
   public setLayers(layers: MapLayers): void {
     this.state.layers = { ...layers };
-    this.manageAircraftTimer(this.state.layers.flights);
+    this.liveOverlay?.setLayers(this.state.layers);
     this.render(); // Debounced
 
     Object.entries(this.state.layers).forEach(([key, value]) => {
@@ -5055,6 +4840,7 @@ export class DeckGLMap {
     this.aisDisruptions = disruptions;
     this.aisDensity = density;
     this.aisVessels = vessels;
+    this.liveOverlay?.setSavedShips(vessels);
     this.render();
   }
 
@@ -5079,11 +4865,6 @@ export class DeckGLMap {
 
   public setFlightDelays(delays: AirportDelayAlert[]): void {
     this.flightDelays = delays;
-    this.render();
-  }
-
-  public setAircraftPositions(positions: PositionSample[]): void {
-    this.aircraftPositions = positions;
     this.render();
   }
 
@@ -5119,112 +4900,6 @@ export class DeckGLMap {
     });
   }
 
-  /** Show/hide the flight category filter sub-panel under the flights toggle */
-  private updateFlightCategorySubpanel(show: boolean): void {
-    const existing = this.container.querySelector('.flight-category-subpanel');
-    if (!show) { existing?.remove(); return; }
-    if (existing) return; // already visible
-
-    const flightsToggle = this.container.querySelector('.layer-toggle[data-layer="flights"]');
-    if (!flightsToggle) { console.warn('[DeckGLMap] flights toggle not found for subpanel'); return; }
-
-    const cats: Array<{ key: string; label: string; color: string }> = [
-      { key: 'Military/Gov', label: 'Military / Gov', color: '#ff3232' },
-      { key: 'Cargo', label: 'Cargo', color: '#a064ff' },
-      { key: 'General Aviation', label: 'Gen. Aviation', color: '#b4b4b4' },
-      { key: 'Commercial', label: 'Commercial', color: '#0096ff' },
-    ];
-
-    const panel = document.createElement('div');
-    panel.className = 'flight-category-subpanel';
-    panel.style.cssText = 'padding:2px 0 6px 28px;display:flex;flex-direction:column;gap:2px;border-left:2px solid var(--border-color,#1e293b);margin-left:14px;margin-bottom:4px;';
-    panel.innerHTML = cats.map(c => `
-      <label style="display:flex;align-items:center;gap:5px;cursor:pointer;font-size:10px;color:var(--text-secondary,#94a3b8);user-select:none;padding:1px 0" data-cat="${c.key}">
-        <input type="checkbox" ${this.flightCategoryFilters[c.key] !== false ? 'checked' : ''} style="accent-color:${c.color};width:12px;height:12px;margin:0">
-        <span style="width:8px;height:8px;border-radius:50%;background:${c.color};flex-shrink:0"></span>
-        <span>${c.label}</span>
-      </label>`).join('');
-
-    // Insert after the flights toggle label, inside the same parent (toggle-list)
-    const parent = flightsToggle.parentElement;
-    const nextSibling = flightsToggle.nextElementSibling;
-    if (parent) {
-      if (nextSibling) {
-        parent.insertBefore(panel, nextSibling);
-      } else {
-        parent.appendChild(panel);
-      }
-    }
-
-    // Bind category toggle events
-    panel.querySelectorAll('label[data-cat]').forEach(label => {
-      const checkbox = label.querySelector('input') as HTMLInputElement;
-      checkbox?.addEventListener('change', () => {
-        const cat = (label as HTMLElement).dataset.cat || '';
-        this.flightCategoryFilters[cat] = checkbox.checked;
-        this.render();
-      });
-    });
-  }
-
-  private manageAircraftTimer(enabled: boolean): void {
-    if (enabled) {
-      if (!this.aircraftFetchTimer) {
-        this.aircraftFetchTimer = setInterval(() => {
-          this.lastAircraftFetchCenter = null; // force refresh on poll
-          this.fetchViewportAircraft();
-        }, 120_000); // Match server cache TTL (120s anonymous OpenSky tier)
-        this.debouncedFetchAircraft();
-      }
-    } else {
-      if (this.aircraftFetchTimer) {
-        clearInterval(this.aircraftFetchTimer);
-        this.aircraftFetchTimer = null;
-      }
-      this.aircraftPositions = [];
-    }
-  }
-
-  private hasAircraftViewportChanged(): boolean {
-    if (!this.maplibreMap) return false;
-    if (!this.lastAircraftFetchCenter) return true;
-    const center = this.maplibreMap.getCenter();
-    const zoom = this.maplibreMap.getZoom();
-    if (Math.abs(zoom - this.lastAircraftFetchZoom) >= 1) return true;
-    const [prevLng, prevLat] = this.lastAircraftFetchCenter;
-    // Threshold scales with zoom — higher zoom = smaller movement triggers fetch
-    const threshold = Math.max(0.1, 2 / 2 ** Math.max(0, zoom - 3));
-    return Math.abs(center.lat - prevLat) > threshold || Math.abs(center.lng - prevLng) > threshold;
-  }
-
-  private fetchViewportAircraft(): void {
-    if (!this.state.layers.flights) return;
-    if (this.flightWorker) {
-      this.flightWorker.postMessage('fetch');
-      return;
-    }
-    if (!this.hasAircraftViewportChanged()) return;
-    const bounds = this.maplibreMap!.getBounds();
-    const sw = bounds.getSouthWest();
-    const ne = bounds.getNorthEast();
-    const seq = ++this.aircraftFetchSeq;
-    fetchAircraftPositions({
-      swLat: sw.lat, swLon: sw.lng,
-      neLat: ne.lat, neLon: ne.lng,
-    }).then((positions) => {
-      if (seq !== this.aircraftFetchSeq) return;
-      this.aircraftPositions = positions;
-      this.onAircraftPositionsUpdate?.(positions);
-      const center = this.maplibreMap?.getCenter();
-      if (center) {
-        this.lastAircraftFetchCenter = [center.lng, center.lat];
-        this.lastAircraftFetchZoom = this.maplibreMap!.getZoom();
-      }
-      this.render();
-    }).catch((err) => {
-      console.error('[aircraft] fetch error', err);
-    });
-  }
 
   public setNaturalEvents(events: NaturalEvent[]): void {
     this.naturalEvents = events;
@@ -5264,11 +4939,6 @@ export class DeckGLMap {
   
   public setPOIMarkers(markers: Array<{ name: string; role: string; location: string; riskLevel: string; lat: number; lng: number; riskColor: [number, number, number, number]; confidence: number; activityScore: number; summary: string; region: string }>): void {
     this.poiPins = markers;
-    this.render();
-  }
-
-  public setMissileEvents(events: Array<{ id: string; title: string; eventType: string; severity: string; latitude: number; longitude: number; locationName: string; timestamp: number; sources: string[]; dataSource: string }>): void {
-    this.missileEvents = events;
     this.render();
   }
 
@@ -6019,13 +5689,9 @@ export class DeckGLMap {
     window.removeEventListener('map-theme-changed', this.handleMapThemeChange);
     this.debouncedRebuildLayers.cancel();
     this.debouncedFetchBases.cancel();
-    this.debouncedFetchAircraft.cancel();
     
-    if (this.flightWorker) {
-      this.flightWorker.terminate();
-      this.flightWorker = null;
-    }
-    this.flightHistory.clear();
+    this.liveOverlay?.destroy();
+    this.liveOverlay = null;
     this.rafUpdateLayers.cancel();
 
     if (this.renderRafId !== null) {
@@ -6049,11 +5715,6 @@ export class DeckGLMap {
     }
     this.stopPulseAnimation();
     this.stopDayNightTimer();
-    if (this.aircraftFetchTimer) {
-      clearInterval(this.aircraftFetchTimer);
-      this.aircraftFetchTimer = null;
-    }
-
 
     this.layerCache.clear();
 

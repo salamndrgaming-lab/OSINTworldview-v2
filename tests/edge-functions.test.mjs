@@ -59,6 +59,9 @@ describe('Edge Function no node: built-ins', () => {
 describe('Legacy api/*.js endpoint allowlist', () => {
   const ALLOWED_LEGACY_ENDPOINTS = new Set([
     'adsb.js',
+    // Live map feeds: thousands of compact rows, cached by tile. Same reason as adsb.js and satellites.js.
+    'live-conflicts.js',
+    'live-ships.js',
     'agent-sitrep.js',
     'ais-snapshot.js',
     'alerts.js',

@@ -98,7 +98,7 @@ const FULL_PANELS: Record<string, PanelConfig> = {
 const FULL_MAP_LAYERS: MapLayers = {
   iranAttacks: !_desktop,
   gpsJamming: false,
-  satellites: false,
+  satellites: true,
 
 
   conflicts: true,
@@ -117,7 +117,7 @@ const FULL_MAP_LAYERS: MapLayers = {
   cyberThreats: false,
   datacenters: false,
   protests: false,
-  flights: false,
+  flights: true,
   military: true,
   natural: true,
   spaceports: false,

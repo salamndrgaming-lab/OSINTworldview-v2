@@ -18,6 +18,7 @@ set -euo pipefail
 SEED_DIR="$(cd "$(dirname "$0")" && pwd)"
 TIMEOUT_DEFAULT=120   # 2 min per seed (most finish in 5-20s)
 TIMEOUT_LONG=240      # 4 min for AIS, AI seeds
+TIMEOUT_FIRES=420     # 27 calls, at least 6 s apart
 TIMEOUT_GDELT=180     # 3 min for GDELT consumers
 LOG_DIR="/tmp/seed-logs"
 mkdir -p "$LOG_DIR"
@@ -131,7 +132,7 @@ wave_2_api_key_sources() {
     "seed-market-quotes.mjs" \
     "seed-cyber-threats.mjs" \
     "seed-crypto-quotes.mjs" \
-    "seed-fire-detections.mjs" \
+    "seed-fire-detections.mjs:$TIMEOUT_FIRES" \
     "seed-ucdp-events.mjs" \
     "seed-internet-outages.mjs" \
     "seed-military-flights.mjs" \

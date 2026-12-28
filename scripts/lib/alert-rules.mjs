@@ -114,7 +114,8 @@ export function checkRadiationAlerts(data, seenIds) {
   const alerts = [];
   if (!data?.readings) return alerts;
 
-  const anomalies = data.readings.filter(r => r.isAnomaly);
+  const recent = (r) => !r.capturedAt || Date.now() - new Date(r.capturedAt).getTime() < 48 * 3600_000;
+  const anomalies = data.readings.filter(r => r.isAnomaly && recent(r));
   if (anomalies.length === 0) return alerts;
 
   // Group anomalies by rough region (1° grid)
@@ -131,11 +132,13 @@ export function checkRadiationAlerts(data, seenIds) {
     seenIds.add(dedupKey);
 
     const maxCpm = Math.max(...readings.map(r => r.cpm));
+    // One device sending many readings is still one device, and may simply be faulty.
+    const devices = new Set(readings.map(r => r.deviceId ?? r.id)).size;
     alerts.push(createAlert(
       'radiation',
-      maxCpm > 300 ? 'critical' : 'high',
-      `☢️ Radiation anomaly — ${maxCpm.toFixed(0)} CPM (${readings.length} sensors)`,
-      `${readings.length} elevated readings in region [${regionKey}]. Threshold: ${data.anomalyThreshold} CPM`,
+      devices >= 3 && maxCpm > 300 ? 'critical' : devices >= 2 ? 'high' : 'medium',
+      `☢️ High radiation reading — ${maxCpm.toFixed(0)} CPM (${devices} ${devices === 1 ? 'sensor' : 'sensors'})`,
+      `Volunteer sensors, not verified. ${readings.length} readings near [${regionKey}] above ${data.anomalyThreshold} CPM`,
       'Safecast',
     ));
   }

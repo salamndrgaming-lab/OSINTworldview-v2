@@ -74,7 +74,7 @@ const CHECKS = [
   },
 ];
 
-const FEED_KEYS = { ACLED_EMAIL: 'ACLED conflicts', NASA_FIRMS_API_KEY: 'fires and thermal spikes', FINNHUB_API_KEY: 'stock quotes', CLOUDFLARE_API_TOKEN: 'internet outages', AISSTREAM_API_KEY: 'ship positions', OTX_API_KEY: 'OTX cyber threats', ABUSEIPDB_API_KEY: 'AbuseIPDB', WINDY_API_KEY: 'webcams' };
+const FEED_KEYS = { ACLED_EMAIL: 'ACLED conflicts', NASA_FIRMS_API_KEY: 'fires and thermal spikes', FINNHUB_API_KEY: 'stock quotes', CLOUDFLARE_API_TOKEN: 'internet outages', OTX_API_KEY: 'OTX cyber threats', ABUSEIPDB_API_KEY: 'AbuseIPDB', WINDY_API_KEY: 'webcams' };
 
 let blocked = false;
 for (const c of CHECKS.filter((x) => x.required || !process.argv.includes('--redis-only'))) {

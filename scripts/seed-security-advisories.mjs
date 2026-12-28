@@ -36,7 +36,7 @@ const ADVISORY_FEEDS = [
   { name: 'WHO Africa Emergencies', sourceCountry: 'INT', url: 'https://www.afro.who.int/rss/emergencies.xml' },
 ];
 
-const RELAY_URL = process.env.RELAY_URL || 'https://proxy.osintview.app';
+const RELAY_URL = process.env.RELAY_URL || ''; // optional: feeds are read directly without it
 
 function parseUsLevel(title) {
   const m = title.match(/Level (\d)/i);
@@ -134,7 +134,7 @@ function rssProxyUrl(feedUrl) {
     console.warn(`  Skipping disallowed domain: ${domain}`);
     return null;
   }
-  return `${RELAY_URL}/rss?url=${encodeURIComponent(feedUrl)}`;
+  return RELAY_URL ? `${RELAY_URL}/rss?url=${encodeURIComponent(feedUrl)}` : feedUrl;
 }
 
 async function fetchFeed(feed) {

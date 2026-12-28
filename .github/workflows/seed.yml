@@ -98,7 +98,7 @@ jobs:
     needs: [seed-gdelt-raw]
     if: always() && needs.seed-gdelt-raw.result != 'cancelled'
     runs-on: ubuntu-latest
-    timeout-minutes: 22
+    timeout-minutes: 30
     env:
       UPSTASH_REDIS_REST_URL:   ${{ secrets.UPSTASH_REDIS_REST_URL }}
       UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
@@ -127,7 +127,8 @@ jobs:
       NEO4J_DATABASE:           ${{ secrets.NEO4J_DATABASE }}
       TELEGRAM_BOT_TOKEN:       ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID:         ${{ secrets.TELEGRAM_CHAT_ID }}
-      AISSTREAM_API_KEY:        ${{ secrets.AISSTREAM_API_KEY }}
+      OPENWATERS_AIS_TOKEN:     ${{ secrets.OPENWATERS_AIS_TOKEN }}
+      SITE_URL:                 ${{ vars.SITE_URL || 'https://osintworldview.vercel.app' }}
       NODE_OPTIONS:             '--dns-result-order=ipv4first'
     steps:
       - uses: actions/checkout@v4

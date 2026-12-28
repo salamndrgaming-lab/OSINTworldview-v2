@@ -1065,6 +1065,8 @@
         "militaryActivity": "Military Activity",
         "shipTraffic": "Ship Traffic",
         "flightDelays": "Aviation",
+        "liveAircraft": "Live Aircraft",
+        "liveConflict": "Live Conflict Events",
         "protests": "Protests",
         "ucdpEvents": "Armed Conflict Events",
         "displacementFlows": "Displacement Flows",
